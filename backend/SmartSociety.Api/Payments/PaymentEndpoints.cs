@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using SmartSociety.Api.Auth;
+using SmartSociety.Application.Billing;
 using SmartSociety.Application.Payments;
 using SmartSociety.Application.Security;
 using SmartSociety.Domain.Auditing;
@@ -17,6 +18,7 @@ public static class PaymentEndpoints
 {
     private const string RecordOperation = "PaymentRecord";
     private const string AdjustmentOperation = "FinancialAdjustment";
+    private const string UpiReconciliationOperation = "UpiPaymentReconciliation";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public static void MapPaymentEndpoints(this WebApplication app)
@@ -24,6 +26,8 @@ public static class PaymentEndpoints
         var root = app.MapGroup("/api/v1/societies/{societyId:guid}").RequireAuthorization();
         root.MapPost("/payments", RecordPayment);
         root.MapGet("/payments", ListPayments);
+        root.MapGet("/upi-payment-requests/{reference}", GetUpiPaymentRequest);
+        root.MapPost("/payment-reconciliations", ReconcileUpiPayment);
         root.MapGet("/payments/{paymentId:guid}/receipt-details", GetReceiptDetails);
         root.MapGet("/payments/{paymentId:guid}/receipt", GetReceipt);
         root.MapGet("/flats/{flatId:guid}/balance", GetBalance);
@@ -120,6 +124,162 @@ public static class PaymentEndpoints
                 context, "Read", BillingResourcePolicy.Payment, societyId, societyId,
                 exception.Message);
         }
+    }
+
+    private static async Task<IResult> GetUpiPaymentRequest(
+        Guid societyId, string reference, HttpContext context,
+        SocietyAuthorization authorization, IInvoicePaymentRequestService paymentRequests,
+        IInvoiceService invoices, IPaymentService payments, CancellationToken cancellationToken)
+    {
+        if (!await authorization.IsAllowedAsync(
+                AuthRequest(context, societyId, BillingResourcePolicy.Payment, "Create", societyId),
+                cancellationToken))
+            return await Denied(
+                context, "ReadUpiPaymentRequest", "InvoicePaymentRequest", societyId, societyId);
+
+        var request = await paymentRequests.GetByReferenceAsync(
+            societyId, reference, cancellationToken);
+        if (request is null)
+            return await Denied(
+                context, "ReadUpiPaymentRequest", "InvoicePaymentRequest", societyId, societyId);
+        var invoice = await invoices.GetInvoiceAsync(
+            societyId, request.InvoiceId, cancellationToken);
+        if (invoice is not null)
+        {
+            await paymentRequests.EnsureCurrentAsync(societyId, invoice, cancellationToken);
+            var refreshedRequest = await paymentRequests.GetByReferenceAsync(
+                societyId, reference, cancellationToken);
+            if (refreshedRequest is null)
+                return await Denied(
+                    context, "ReadUpiPaymentRequest", "InvoicePaymentRequest", societyId, societyId);
+            request = refreshedRequest;
+            invoice = await invoices.GetInvoiceAsync(
+                societyId, request.InvoiceId, cancellationToken);
+        }
+        var flatBalance = await payments.GetBalanceAsync(
+            societyId, request.FlatId, cancellationToken);
+        if (invoice is null || flatBalance is null)
+            return await Denied(
+                context, "ReadUpiPaymentRequest", "InvoicePaymentRequest", societyId, societyId);
+
+        await AccessAudit.RecordAsync(
+            context, Actor(context), "ReadUpiPaymentRequest", "InvoicePaymentRequest",
+            AuditOutcome.Allowed, societyId, request.RequestId);
+        context.Response.Headers.CacheControl = "private, no-store";
+        return Results.Ok(new
+        {
+            request,
+            invoice = new
+            {
+                id = invoice.Id,
+                flatId = invoice.FlatId,
+                status = invoice.Status,
+                outstanding = Money(invoice.TotalPayable),
+                currency = invoice.Currency
+            },
+            flatBalance = new
+            {
+                outstanding = flatBalance.Outstanding,
+                advance = flatBalance.Advance,
+                currency = "INR"
+            }
+        });
+    }
+
+    private static async Task<IResult> ReconcileUpiPayment(
+        Guid societyId, ReconcileUpiPaymentRequest request, HttpContext context,
+        SocietyAuthorization authorization, IInvoicePaymentRequestService paymentRequests,
+        IPaymentService payments, IPaymentNotifications notifications, SocietyDbContext db,
+        FinancialTransaction transaction, ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.RequestReference) ||
+            request.RequestReference.Trim().Length > 35 ||
+            string.IsNullOrWhiteSpace(request.BankTransactionId) ||
+            request.BankTransactionId.Trim().Length > 200 ||
+            !DateOnly.TryParseExact(request.StatementDate, "yyyy-MM-dd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var statementDate) ||
+            !decimal.TryParse(request.Amount?.Trim(), NumberStyles.Number,
+                CultureInfo.InvariantCulture, out var amount) ||
+            !string.Equals(Money(amount), request.Amount.Trim(), StringComparison.Ordinal))
+            return await Invalid(
+                context, "ReconcileUPI", "InvoicePaymentRequest", societyId, societyId,
+                "Provide a valid request reference, bank transaction ID, YYYY-MM-DD statement date, and decimal amount.");
+
+        var authRequest = AuthRequest(
+            context, societyId, BillingResourcePolicy.Payment, "Create", societyId);
+        if (!await authorization.IsAllowedAsync(authRequest, cancellationToken))
+            return await Denied(
+                context, "ReconcileUPI", "InvoicePaymentRequest", societyId, societyId);
+        var reference = request.RequestReference.Trim();
+        if (await paymentRequests.GetByReferenceAsync(
+                societyId, reference, cancellationToken) is null)
+            return await Denied(
+                context, "ReconcileUPI", "InvoicePaymentRequest", societyId, societyId);
+
+        FinancialSubmissionResult result;
+        try
+        {
+            var parsed = new CreateUpiPaymentReconciliation(
+                reference, request.BankTransactionId.Trim(), statementDate, amount);
+            result = await transaction.ExecuteAsync(
+                new FinancialSubmissionScope(
+                    societyId, Actor(context), UpiReconciliationOperation,
+                    Guid.NewGuid().ToString("N"), Fingerprint(parsed), context.TraceIdentifier),
+                token => authorization.IsAllowedAsync(authRequest, token),
+                async token =>
+                {
+                    var reconciliation = await payments.ReconcileUpiAsync(
+                        Actor(context), context.TraceIdentifier, societyId, parsed, token)
+                        ?? throw new InvalidOperationException(
+                            "The verified UPI reference disappeared during reconciliation.");
+                    return new FinancialOutcome(
+                        StatusCodes.Status201Created,
+                        JsonSerializer.Serialize(reconciliation, JsonOptions));
+                }, cancellationToken);
+        }
+        catch (DuplicatePaymentReferenceException)
+        {
+            await AccessAudit.RecordAsync(
+                context, Actor(context), "ReconcileUPI", "InvoicePaymentRequest",
+                AuditOutcome.Denied, societyId, societyId);
+            return Results.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: "The bank transaction ID has already been recorded in this society.");
+        }
+        catch (PaymentValidationException exception)
+        {
+            return await Invalid(
+                context, "ReconcileUPI", "InvoicePaymentRequest", societyId, societyId,
+                exception.Message);
+        }
+
+        if (result.Disposition == FinancialSubmissionDisposition.Denied)
+            return await Denied(
+                context, "ReconcileUPI", "InvoicePaymentRequest", societyId, societyId);
+        AccessAudit.MarkRecorded(context);
+        var logger = loggerFactory.CreateLogger(nameof(PaymentEndpoints));
+        if (result.Disposition == FinancialSubmissionDisposition.Committed &&
+            result.Outcome?.JsonBody is { } outcomeJson)
+        {
+            try
+            {
+                var reconciliation = JsonSerializer.Deserialize<UpiPaymentReconciliationRecord>(
+                    outcomeJson, JsonOptions)
+                    ?? throw new InvalidOperationException(
+                        "The committed UPI reconciliation could not be read for notification dispatch.");
+                await DispatchPaymentNotificationByIdAsync(
+                    societyId, reconciliation.PaymentId, payments, notifications, db,
+                    logger, context.TraceIdentifier);
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception,
+                    "UPI payment notification dispatch failed after financial commit; trace {TraceId}.",
+                    context.TraceIdentifier);
+            }
+        }
+        return ToFinancialResult(result);
     }
 
     private static async Task<IResult> GetReceipt(
@@ -397,6 +557,9 @@ public sealed record RecordPaymentRequest(
 public sealed record CreateAdjustmentRequest(
     Guid OriginalPaymentId, string Reason, ReplacementPaymentRequest? Replacement,
     string SubmissionIdentifier);
+
+public sealed record ReconcileUpiPaymentRequest(
+    string RequestReference, string BankTransactionId, string StatementDate, string Amount);
 
 public sealed record ReplacementPaymentRequest(
     Guid FlatId, string Amount, string PaymentDate, string Mode, string PayerReference,

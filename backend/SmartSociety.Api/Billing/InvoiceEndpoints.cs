@@ -32,6 +32,7 @@ public static class InvoiceEndpoints
         root.MapPost("/invoices/generate", GenerateInvoices);
         root.MapGet("/invoices", ListInvoices);
         root.MapGet("/invoices/{invoiceId:guid}", GetInvoice);
+        root.MapPut("/invoices/{invoiceId:guid}/upi-payment-request", GetUpiPaymentRequest);
         root.MapGet("/invoices/{invoiceId:guid}/pdf", GetInvoicePdf);
     }
 
@@ -340,6 +341,40 @@ public static class InvoiceEndpoints
             AuditOutcome.Allowed, societyId, invoiceId);
         context.Response.Headers.CacheControl = "private, no-store";
         return Results.Ok(invoice);
+    }
+
+    private static async Task<IResult> GetUpiPaymentRequest(
+        Guid societyId, Guid invoiceId, HttpContext context,
+        SocietyAuthorization authorization, IInvoiceService invoices,
+        IInvoicePaymentRequestService paymentRequests, CancellationToken cancellationToken)
+    {
+        if (!await Authorized(
+                context, societyId, BillingResourcePolicy.Invoice, "Read", invoiceId,
+                authorization, cancellationToken))
+            return await Denied(
+                context, "ReadUpiPaymentRequest", "InvoicePaymentRequest", societyId, invoiceId);
+        var invoice = await invoices.GetInvoiceAsync(societyId, invoiceId, cancellationToken);
+        if (invoice is null)
+            return await Denied(
+                context, "ReadUpiPaymentRequest", "InvoicePaymentRequest", societyId, invoiceId);
+        try
+        {
+            var result = await paymentRequests.EnsureCurrentAsync(
+                societyId, invoice, cancellationToken);
+            await AccessAudit.RecordAsync(
+                context, Actor(context), "ReadUpiPaymentRequest", "InvoicePaymentRequest",
+                AuditOutcome.Allowed, societyId, invoiceId);
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (result.Reason == "invoice-not-payable")
+                return Results.Conflict(new { title = "The invoice is not payable." });
+            return Results.Ok(result);
+        }
+        catch (BillingValidationException exception)
+        {
+            return await Invalid(
+                context, "ReadUpiPaymentRequest", "InvoicePaymentRequest",
+                societyId, invoiceId, exception.Message);
+        }
     }
 
     private static async Task<IResult> GetInvoicePdf(

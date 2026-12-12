@@ -39,6 +39,7 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
     public DbSet<BillingCycle> BillingCycles => Set<BillingCycle>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<InvoiceLine> InvoiceLines => Set<InvoiceLine>();
+    public DbSet<InvoicePaymentRequest> InvoicePaymentRequests => Set<InvoicePaymentRequest>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<NotificationDeliveryFailure> NotificationDeliveryFailures =>
         Set<NotificationDeliveryFailure>();
@@ -421,6 +422,34 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                 .HasPrincipalKey(item => new { item.Id, item.SocietyId })
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<IdentityUser>().WithMany().HasForeignKey(item => item.CreatedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+        builder.Entity<InvoicePaymentRequest>(entity =>
+        {
+            entity.ToTable(table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_InvoicePaymentRequest_Amount", "\"Amount\" > 0");
+                table.HasCheckConstraint(
+                    "CK_InvoicePaymentRequest_Currency", "\"Currency\" = 'INR'");
+                table.HasCheckConstraint(
+                    "CK_InvoicePaymentRequest_Superseded",
+                    "\"IsCurrent\" = TRUE OR \"SupersededAt\" IS NOT NULL");
+            });
+            entity.HasKey(item => item.Id);
+            entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
+            entity.Property(item => item.Reference).HasMaxLength(35).IsRequired();
+            entity.Property(item => item.Amount).HasPrecision(18, 2).IsRequired();
+            entity.Property(item => item.Currency).HasMaxLength(3).IsRequired();
+            entity.Property(item => item.RecipientVpa).HasMaxLength(255).IsRequired();
+            entity.Property(item => item.CreatedAt).IsRequired();
+            entity.HasIndex(item => new { item.SocietyId, item.Reference }).IsUnique();
+            entity.HasIndex(item => new { item.SocietyId, item.InvoiceId })
+                .IsUnique()
+                .HasFilter("\"IsCurrent\" = TRUE");
+            entity.HasOne<Invoice>().WithMany()
+                .HasForeignKey(item => new { item.InvoiceId, item.SocietyId })
+                .HasPrincipalKey(item => new { item.Id, item.SocietyId })
                 .OnDelete(DeleteBehavior.Restrict);
         });
         builder.Entity<InvoiceLine>(entity =>

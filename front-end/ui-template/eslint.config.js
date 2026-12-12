@@ -7,7 +7,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig([
-  globalIgnores(["dist", "public/maplibre"]),
+  globalIgnores(["dist", "build", "coverage", "**/node_modules/", "**/*.min.js", "public/maplibre"]),
   {
     files: ["**/*.{ts,tsx}"],
     extends: [

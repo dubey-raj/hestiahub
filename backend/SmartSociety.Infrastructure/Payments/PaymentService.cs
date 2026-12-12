@@ -17,7 +17,8 @@ namespace SmartSociety.Infrastructure.Payments;
 
 public sealed class PaymentService(
     SocietyDbContext db, IAuditWriter audit, IPenaltyCalculator penalties,
-    TimeProvider timeProvider) : IPaymentService, IAdvanceAllocator
+    IInvoicePaymentRequestService paymentRequests, TimeProvider timeProvider)
+    : IPaymentService, IAdvanceAllocator
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -37,6 +38,64 @@ public sealed class PaymentService(
         await db.SaveChangesAsync(cancellationToken);
         var result = await ToRecordAsync(created.Id, societyId, cancellationToken);
         return result;
+    }
+
+    public async Task<UpiPaymentReconciliationRecord?> ReconcileUpiAsync(
+        string actorId, string traceId, Guid societyId,
+        CreateUpiPaymentReconciliation request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.RequestReference) ||
+            request.RequestReference.Trim().Length > 35)
+            throw new PaymentValidationException("The UPI payment reference is invalid.");
+        if (string.IsNullOrWhiteSpace(request.BankTransactionId) ||
+            request.BankTransactionId.Trim().Length > 200)
+            throw new PaymentValidationException("The bank transaction ID is invalid.");
+
+        var paymentRequest = await paymentRequests.GetByReferenceAsync(
+            societyId, request.RequestReference.Trim(), cancellationToken);
+        if (paymentRequest is null)
+            return null;
+
+        await LockFlatAsync(paymentRequest.FlatId, cancellationToken);
+        paymentRequest = await paymentRequests.GetByReferenceAsync(
+            societyId, request.RequestReference.Trim(), cancellationToken);
+        if (paymentRequest is null)
+            return null;
+
+        var payment = new CreatePayment(
+            paymentRequest.FlatId, request.Amount, request.StatementDate, "UPI",
+            paymentRequest.Reference, request.BankTransactionId.Trim());
+        ValidatePayment(payment);
+        var created = await CreatePaymentAsync(
+            actorId, traceId, societyId, payment, cancellationToken, paymentRequest.InvoiceId);
+        await db.SaveChangesAsync(cancellationToken);
+        await ApplyAvailableAdvanceAsync(
+            societyId, paymentRequest.FlatId, actorId, null, cancellationToken);
+        var currentRequest = await db.InvoicePaymentRequests.SingleOrDefaultAsync(item =>
+            item.SocietyId == societyId && item.InvoiceId == paymentRequest.InvoiceId &&
+            item.IsCurrent, cancellationToken);
+        if (currentRequest is not null)
+        {
+            currentRequest.IsCurrent = false;
+            currentRequest.SupersededAt = timeProvider.GetUtcNow();
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        audit.Stage(new AuditEvent
+        {
+            Id = Guid.NewGuid(), SocietyId = societyId, ActorId = actorId,
+            Action = "ReconcileUPI", ResourceType = "Payment", ResourceId = created.Id,
+            OccurredAt = timeProvider.GetUtcNow(), Outcome = AuditOutcome.Succeeded,
+            TraceId = traceId
+        });
+        await db.SaveChangesAsync(cancellationToken);
+
+        var record = await ToRecordAsync(created.Id, societyId, cancellationToken);
+        var invoiceOutstanding = await InvoiceOutstandingAsync(
+            societyId, paymentRequest.InvoiceId, IndiaToday(), cancellationToken);
+        return new UpiPaymentReconciliationRecord(
+            created.Id, paymentRequest.InvoiceId, paymentRequest.Reference,
+            payment.ExternalReference!, Money(request.Amount), Money(invoiceOutstanding),
+            record.Advance, actorId);
     }
 
     public async Task<PaymentPage> ListAsync(
@@ -336,27 +395,33 @@ public sealed class PaymentService(
 
     private async Task<Payment> CreatePaymentAsync(
         string actorId, string traceId, Guid societyId, CreatePayment request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Guid? targetInvoiceId = null)
     {
         if (!await db.Flats.AnyAsync(
                 item => item.Id == request.FlatId && item.SocietyId == societyId, cancellationToken))
             throw new PaymentValidationException("The flat does not belong to this society.");
-        if (request.ExternalReference is not null &&
+        var externalReference = request.ExternalReference?.Trim();
+        if (externalReference is not null)
+        {
+            await LockExternalReferenceAsync(societyId, externalReference, cancellationToken);
+        }
+        if (externalReference is not null &&
             await db.Payments.AnyAsync(item => item.SocietyId == societyId &&
-                item.ExternalReference == request.ExternalReference, cancellationToken))
-            throw new PaymentValidationException("The external reference is already in use.");
+                item.ExternalReference == externalReference, cancellationToken))
+            throw new DuplicatePaymentReferenceException(
+                "The bank transaction ID has already been recorded in this society.");
         await ApplyAvailableAdvanceAsync(societyId, request.FlatId, actorId, null, cancellationToken);
         var payment = new Payment
         {
             Id = Guid.NewGuid(), SocietyId = societyId, FlatId = request.FlatId,
             PaymentDate = request.PaymentDate, Amount = request.Amount, Currency = "INR",
             Mode = request.Mode.Trim(), PayerReference = request.PayerReference.Trim(),
-            ExternalReference = request.ExternalReference?.Trim(), Status = PaymentStatus.Recorded,
+            ExternalReference = externalReference, Status = PaymentStatus.Recorded,
             CreatedAt = timeProvider.GetUtcNow(), CreatedBy = actorId
         };
         db.Payments.Add(payment);
         var remaining = await AllocateAsync(
-            payment, request.Amount, PaymentAllocationSource.Payment, null,
+            payment, request.Amount, PaymentAllocationSource.Payment, targetInvoiceId,
             actorId, cancellationToken);
         if (remaining > 0)
         {
@@ -670,12 +735,37 @@ public sealed class PaymentService(
             ledger.Allocations.GetValueOrDefault(line.Item.Id).Tax);
     }
 
+    private async Task<decimal> InvoiceOutstandingAsync(
+        Guid societyId, Guid invoiceId, DateOnly asOfDate, CancellationToken cancellationToken)
+    {
+        var original = await db.InvoiceLines.AsNoTracking()
+            .Where(item => item.SocietyId == societyId && item.InvoiceId == invoiceId)
+            .SumAsync(item => item.Amount + item.TaxAmount, cancellationToken);
+        var allocations = await db.PaymentAllocations.AsNoTracking()
+            .Where(item => item.SocietyId == societyId && item.InvoiceId == invoiceId)
+            .SumAsync(item => item.Amount, cancellationToken);
+        var reversals = await db.FinancialAdjustmentAllocations.AsNoTracking()
+            .Where(item => item.SocietyId == societyId && item.InvoiceId == invoiceId)
+            .SumAsync(item => item.Amount, cancellationToken);
+        var penalty = await penalties.ProjectAsync(
+            societyId, invoiceId, asOfDate, cancellationToken);
+        return decimal.Max(0, original - allocations - reversals) + penalty.Due;
+    }
+
     private DateOnly IndiaToday() =>
         DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
 
     private async Task LockFlatAsync(Guid flatId, CancellationToken cancellationToken)
     {
         var key = $"financial-flat:{flatId:D}";
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken);
+    }
+
+    private async Task LockExternalReferenceAsync(
+        Guid societyId, string externalReference, CancellationToken cancellationToken)
+    {
+        var key = $"payment-external-reference:{societyId:D}:{externalReference}";
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken);
     }

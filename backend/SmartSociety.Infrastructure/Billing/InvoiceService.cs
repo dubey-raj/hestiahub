@@ -16,7 +16,8 @@ namespace SmartSociety.Infrastructure.Billing;
 
 public sealed class InvoiceService(
     SocietyDbContext db, IAuditWriter audit, IAdvanceAllocator advanceAllocator,
-    IPenaltyCalculator penalties, TimeProvider timeProvider)
+    IPenaltyCalculator penalties, IInvoicePaymentRequestService paymentRequests,
+    TimeProvider timeProvider)
     : IInvoiceService
 {
     public Task<CollectionPage<ChargeRuleRecord>> ListChargeRulesAsync(
@@ -376,7 +377,11 @@ public sealed class InvoiceService(
         Guid societyId, Guid invoiceId, CancellationToken cancellationToken)
     {
         var detail = await GetInvoiceAsync(societyId, invoiceId, cancellationToken);
-        return detail is null ? null : InvoicePdfSerializer.Serialize(detail);
+        if (detail is null)
+            return null;
+        var paymentRequest = await paymentRequests.EnsureCurrentAsync(
+            societyId, detail, cancellationToken);
+        return InvoicePdfSerializer.Serialize(detail, paymentRequest.Request);
     }
 
     private async Task<List<ChargeRule>> ApplicableRulesAsync(
@@ -540,7 +545,8 @@ public sealed class InvoiceService(
 
 public static class InvoicePdfSerializer
 {
-    public static byte[] Serialize(InvoiceDetail invoice)
+    public static byte[] Serialize(
+        InvoiceDetail invoice, InvoicePaymentRequestRecord? paymentRequest = null)
     {
         var pdf = new SocietyDocumentPdf();
         DrawHeader(pdf, invoice);
@@ -585,6 +591,8 @@ public static class InvoicePdfSerializer
         pdf.Advance(11);
         DrawTotals(pdf, invoice);
         DrawAmountInWords(pdf, invoice);
+        if (paymentRequest is not null)
+            DrawPaymentQr(pdf, invoice, paymentRequest);
         DrawNotesArea(pdf, invoice);
         return pdf.Build();
     }
@@ -748,6 +756,27 @@ public static class InvoicePdfSerializer
         var top = pdf.Y;
         pdf.DrawRect(SocietyDocumentPdf.Left, top, SocietyDocumentPdf.Width, height);
         pdf.DrawText("Notes", SocietyDocumentPdf.Left + 6, top - 15, 9, true);
+    }
+
+    private static void DrawPaymentQr(
+        SocietyDocumentPdf pdf, InvoiceDetail invoice, InvoicePaymentRequestRecord request)
+    {
+        const float qrSize = 132;
+        const float labelHeight = 48;
+        var requiredHeight = qrSize + labelHeight + 8;
+        if (pdf.WouldOverflow(requiredHeight + 44))
+        {
+            pdf.StartPage();
+            DrawHeader(pdf, invoice, continued: true);
+        }
+
+        var top = pdf.Y;
+        pdf.DrawText("Pay this invoice with UPI", SocietyDocumentPdf.Left, top - 12, 9, true);
+        pdf.DrawText($"Amount: INR {request.Amount}", SocietyDocumentPdf.Left, top - 26);
+        pdf.DrawText($"Reference: {request.Reference}", SocietyDocumentPdf.Left, top - 40);
+        pdf.DrawQrCode(
+            request.UpiUri, SocietyDocumentPdf.Left, top - labelHeight, qrSize);
+        pdf.Advance(requiredHeight);
     }
 
     private static void DrawVerticals(

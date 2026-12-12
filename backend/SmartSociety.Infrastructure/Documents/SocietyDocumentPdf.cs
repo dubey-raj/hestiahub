@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using QRCoder;
 
 namespace SmartSociety.Infrastructure.Documents;
 
@@ -122,6 +123,40 @@ internal sealed class SocietyDocumentPdf
         content.Append(Number(lineWidth)).Append(" w ")
             .Append(Number(x)).Append(' ').Append(Number(top - height)).Append(' ')
             .Append(Number(width)).Append(' ').Append(Number(height)).Append(" re S\n");
+    }
+
+    public void DrawQrCode(string payload, float x, float top, float size)
+    {
+        using var qrData = QRCodeGenerator.GenerateQrCode(payload, QRCodeGenerator.ECCLevel.M);
+        const int quietZone = 4;
+        var matrix = qrData.ModuleMatrix;
+        var moduleSize = size / (matrix.Count + quietZone * 2);
+        content.Append("q 1 g ").Append(Number(x)).Append(' ')
+            .Append(Number(top - size)).Append(' ').Append(Number(size)).Append(' ')
+            .Append(Number(size)).Append(" re f 0 g\n");
+
+        for (var row = 0; row < matrix.Count; row++)
+        {
+            var runStart = -1;
+            for (var column = 0; column <= matrix[row].Length; column++)
+            {
+                var dark = column < matrix[row].Length && matrix[row][column];
+                if (dark && runStart < 0)
+                    runStart = column;
+                if (!dark && runStart >= 0)
+                {
+                    var left = x + (runStart + quietZone) * moduleSize;
+                    var moduleTop = top - (row + quietZone) * moduleSize;
+                    var width = (column - runStart) * moduleSize;
+                    content.Append(Number(left)).Append(' ')
+                        .Append(Number(moduleTop - moduleSize)).Append(' ')
+                        .Append(Number(width)).Append(' ').Append(Number(moduleSize))
+                        .Append(" re f\n");
+                    runStart = -1;
+                }
+            }
+        }
+        content.Append("Q\n");
     }
 
     public void Advance(float amount) => y -= amount;

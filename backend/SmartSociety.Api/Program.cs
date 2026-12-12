@@ -297,6 +297,7 @@ builder.Services.AddScoped<ISocietyResourcePolicy, BillingResourcePolicy>();
 builder.Services.AddScoped<IAuditWriter, AuditWriter>();
 builder.Services.AddScoped<FinancialTransaction>();
 builder.Services.AddScoped<IPenaltyCalculator, PenaltyCalculator>();
+builder.Services.AddScoped<IInvoicePaymentRequestService, InvoicePaymentRequestService>();
 builder.Services.AddScoped<ISocietyService, SocietyService>();
 builder.Services.AddScoped<IResidentService, ResidentService>();
 builder.Services.AddScoped<IDocumentStore, DocumentStore>();

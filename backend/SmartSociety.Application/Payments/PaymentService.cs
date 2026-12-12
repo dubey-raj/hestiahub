@@ -50,16 +50,29 @@ public sealed record CreatePayment(
     Guid FlatId, decimal Amount, DateOnly PaymentDate, string Mode,
     string PayerReference, string? ExternalReference);
 
+public sealed record CreateUpiPaymentReconciliation(
+    string RequestReference, string BankTransactionId, DateOnly StatementDate, decimal Amount);
+
+public sealed record UpiPaymentReconciliationRecord(
+    Guid PaymentId, Guid InvoiceId, string RequestReference, string BankTransactionId,
+    string Amount, string InvoiceOutstanding, string FlatCreditCreated, string CreatedBy);
+
 public sealed record CreateFinancialAdjustment(
     Guid OriginalPaymentId, string Reason, PaymentCorrection? Replacement);
 
-public sealed class PaymentValidationException(string message) : InvalidOperationException(message);
+public class PaymentValidationException(string message) : InvalidOperationException(message);
+
+public sealed class DuplicatePaymentReferenceException(string message)
+    : PaymentValidationException(message);
 
 public interface IPaymentService
 {
     Task<PaymentRecord> RecordAsync(
         string actorId, string traceId, Guid societyId, CreatePayment request,
         CancellationToken cancellationToken);
+    Task<UpiPaymentReconciliationRecord?> ReconcileUpiAsync(
+        string actorId, string traceId, Guid societyId,
+        CreateUpiPaymentReconciliation request, CancellationToken cancellationToken);
     Task<PaymentPage> ListAsync(
         string userId, IReadOnlyList<string> roles, Guid societyId, int page, int pageSize,
         CancellationToken cancellationToken);

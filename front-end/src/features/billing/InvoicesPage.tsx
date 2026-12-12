@@ -84,6 +84,23 @@ type InvoiceResult = {
   invoiceId: string | null
 }
 
+type UpiPaymentRequest = {
+  requestId: string
+  invoiceId: string
+  reference: string
+  amount: string
+  currency: string
+  recipientVpa: string
+  upiUri: string
+  qrCodeSvg: string
+}
+
+type UpiPaymentAvailability = {
+  available: boolean
+  reason: string | null
+  request: UpiPaymentRequest | null
+}
+
 type Collection<T> = { items: T[]; page: number; pageSize: number; total: number }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -97,6 +114,38 @@ function stringValue(item: Record<string, unknown>, key: string, fallback = ''):
 
 function currencySymbol(currency: string): string {
   return currency.toUpperCase() === 'INR' ? '₹' : currency
+}
+
+function parseUpiPaymentAvailability(value: unknown): UpiPaymentAvailability {
+  if (!isRecord(value) || typeof value.available !== 'boolean')
+    throw new Error('Invalid UPI payment response.')
+  if (!value.available) {
+    if (typeof value.reason !== 'string') throw new Error('Invalid UPI payment response.')
+    return { available: false, reason: value.reason, request: null }
+  }
+  if (!isRecord(value.request)) throw new Error('Invalid UPI payment response.')
+  const request = {
+    requestId: stringValue(value.request, 'requestId'),
+    invoiceId: stringValue(value.request, 'invoiceId'),
+    reference: stringValue(value.request, 'reference'),
+    amount: stringValue(value.request, 'amount'),
+    currency: stringValue(value.request, 'currency'),
+    recipientVpa: stringValue(value.request, 'recipientVpa'),
+    upiUri: stringValue(value.request, 'upiUri'),
+    qrCodeSvg: stringValue(value.request, 'qrCodeSvg'),
+  }
+  if (!request.requestId || !request.invoiceId || !request.reference ||
+    !request.amount || request.currency.toUpperCase() !== 'INR' ||
+    !request.recipientVpa || !request.upiUri.startsWith('upi://pay?') ||
+    !request.qrCodeSvg.trimStart().startsWith('<svg'))
+    throw new Error('Invalid UPI payment response.')
+  return { available: true, reason: null, request }
+}
+
+function isInvoicePayable(invoice: Invoice): boolean {
+  return invoice.currency.toUpperCase() === 'INR' &&
+    Number(invoice.totalPayable) > 0 &&
+    !['paid', 'cancelled'].includes(invoice.status.toLowerCase())
 }
 
 function collection<T>(
@@ -504,6 +553,9 @@ function InvoicePanel({ societyId, canGenerate }: { societyId: string; canGenera
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [results, setResults] = useState<InvoiceResult[]>([])
+  const [paymentRequests, setPaymentRequests] =
+    useState<Record<string, UpiPaymentAvailability>>({})
+  const [paymentBusyId, setPaymentBusyId] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [filterGroup, setFilterGroup] = useState('')
   const [filterMonth, setFilterMonth] = useState('')
@@ -565,6 +617,7 @@ function InvoicePanel({ societyId, canGenerate }: { societyId: string; canGenera
         invoicePage += 1
       }
       setInvoices(loadedInvoices)
+      setPaymentRequests({})
       setInvoiceFilterGroups((current) =>
         [...new Set([...current, ...loadedInvoices.map((item) => item.invoiceGroup)])]
           .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base' })))
@@ -705,6 +758,27 @@ function InvoicePanel({ societyId, canGenerate }: { societyId: string; canGenera
     }
   }
 
+  async function getUpiPaymentRequest(invoice: Invoice) {
+    if (!session) return
+    setPaymentBusyId(invoice.id)
+    setError(null)
+    try {
+      const value = await requestJson(
+        session.accessToken,
+        `/societies/${societyId}/invoices/${invoice.id}/upi-payment-request`,
+        { method: 'PUT' },
+      )
+      setPaymentRequests((current) => ({
+        ...current,
+        [invoice.id]: parseUpiPaymentAvailability(value),
+      }))
+    } catch (reason) {
+      setError(describeRequestError(reason))
+    } finally {
+      setPaymentBusyId(null)
+    }
+  }
+
   return (
     <Stack spacing={3}>
       <Feedback error={error} success={success} />
@@ -819,7 +893,10 @@ function InvoicePanel({ societyId, canGenerate }: { societyId: string; canGenera
                   </TableCell>
                 </TableRow>
               )}
-              {pagedInvoices.map((invoice) => <TableRow key={invoice.id}>
+              {pagedInvoices.map((invoice) => {
+                const payment = paymentRequests[invoice.id]
+                const request = payment?.request
+                return <TableRow key={invoice.id}>
                 <TableCell>{invoice.flatIdentifier}</TableCell><TableCell>{invoice.cycleName}</TableCell>
                 <TableCell>{invoice.issueDate}</TableCell><TableCell>{invoice.invoiceGroup}</TableCell>
                 <TableCell>{invoice.dueDate}</TableCell>
@@ -835,10 +912,43 @@ function InvoicePanel({ societyId, canGenerate }: { societyId: string; canGenera
                 </TableCell>
                 <TableCell align="right">
                   <Stack direction="row" spacing={1} justifyContent="flex-end">
+                    {isInvoicePayable(invoice) && (
+                      <Stack spacing={1} alignItems="center">
+                        <Button size="small" variant="outlined"
+                          disabled={paymentBusyId === invoice.id}
+                          onClick={() => void getUpiPaymentRequest(invoice)}>
+                          {paymentBusyId === invoice.id ? 'Preparing...' : 'Pay now'}
+                        </Button>
+                        {request && (
+                          <>
+                            <Box component="img"
+                              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(request.qrCodeSvg)}`}
+                              alt={`UPI payment QR for ${invoice.flatIdentifier}`}
+                              sx={{ width: 120, height: 120 }}
+                            />
+                            <span>
+                              {currencySymbol(request.currency)} {request.amount}
+                            </span>
+                            <span>Reference: {request.reference}</span>
+                            <Button size="small" component="a"
+                              href={request.upiUri}
+                              target="_blank" rel="noopener noreferrer">
+                              Open UPI app
+                            </Button>
+                          </>
+                        )}
+                        {payment?.reason && (
+                          <Alert severity="info" sx={{ maxWidth: 240 }}>
+                            UPI payment unavailable: {payment.reason}
+                          </Alert>
+                        )}
+                      </Stack>
+                    )}
                     <Button size="small" onClick={() => void download(invoice)}>Download PDF</Button>
                   </Stack>
                 </TableCell>
-              </TableRow>)}
+              </TableRow>
+              })}
             </TableBody></ResponsiveTable>}
         {!loading && visibleInvoices.length > clientPageSize && (
           <Stack direction="row" spacing={2} alignItems="center" justifyContent="flex-end"

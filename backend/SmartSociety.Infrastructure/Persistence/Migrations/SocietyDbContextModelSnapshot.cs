@@ -17,7 +17,7 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -536,6 +536,69 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations
                     b.ToTable("InvoiceLines", t =>
                         {
                             t.HasCheckConstraint("CK_InvoiceLine_Amounts", "\"Amount\" >= 0 AND \"TaxAmount\" >= 0 AND \"Quantity\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("SmartSociety.Domain.Billing.InvoicePaymentRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<Guid>("InvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsCurrent")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("RecipientVpa")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(35)
+                        .HasColumnType("character varying(35)");
+
+                    b.Property<Guid>("SocietyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("SupersededAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "SocietyId");
+
+                    b.HasIndex("InvoiceId", "SocietyId");
+
+                    b.HasIndex("SocietyId", "InvoiceId")
+                        .IsUnique()
+                        .HasFilter("\"IsCurrent\" = TRUE");
+
+                    b.HasIndex("SocietyId", "Reference")
+                        .IsUnique();
+
+                    b.ToTable("InvoicePaymentRequests", t =>
+                        {
+                            t.HasCheckConstraint("CK_InvoicePaymentRequest_Amount", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_InvoicePaymentRequest_Currency", "\"Currency\" = 'INR'");
+
+                            t.HasCheckConstraint("CK_InvoicePaymentRequest_Superseded", "\"IsCurrent\" = TRUE OR \"SupersededAt\" IS NOT NULL");
                         });
                 });
 
@@ -1786,6 +1849,16 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations
                     b.HasOne("SmartSociety.Domain.Billing.ChargeRule", null)
                         .WithMany()
                         .HasForeignKey("RuleId", "SocietyId")
+                        .HasPrincipalKey("Id", "SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartSociety.Domain.Billing.InvoicePaymentRequest", b =>
+                {
+                    b.HasOne("SmartSociety.Domain.Billing.Invoice", null)
+                        .WithMany()
+                        .HasForeignKey("InvoiceId", "SocietyId")
                         .HasPrincipalKey("Id", "SocietyId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
