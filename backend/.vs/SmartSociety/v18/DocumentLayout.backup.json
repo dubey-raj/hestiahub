@@ -1,0 +1,160 @@
+{
+  "Version": 1,
+  "WorkspaceRootPath": "C:\\Raj\\RnD\\scm\\backend\\",
+  "Documents": [
+    {
+      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsociety.api\\appsettings.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}",
+      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\appsettings.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsociety.api\\auth\\authendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\auth\\authendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsociety.api\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsociety.api\\billing\\invoiceendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\billing\\invoiceendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsociety.api\\societies\\societyendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\societies\\societyendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsociety.api\\payments\\paymentendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\payments\\paymentendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsociety.api\\societies\\societyprofileendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\societies\\societyprofileendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsociety.api\\properties\\launchsettings.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}",
+      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\properties\\launchsettings.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}"
+    }
+  ],
+  "DocumentGroupContainers": [
+    {
+      "Orientation": 0,
+      "VerticalTabListWidth": 256,
+      "DocumentGroups": [
+        {
+          "DockedWidth": 200,
+          "SelectedChildIndex": 5,
+          "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 6,
+              "Title": "SocietyProfileEndpoints.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
+              "ToolTip": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
+              "RelativeToolTip": "SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAABAAAAAEAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-07T16:01:46.236Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 4,
+              "Title": "SocietyEndpoints.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
+              "ToolTip": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
+              "RelativeToolTip": "SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
+              "ViewState": "AgIAAEgAAAAAAAAAAAAowF4AAAA5AAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-07T16:00:56.657Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "AuthEndpoints.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Auth\\AuthEndpoints.cs",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Auth\\AuthEndpoints.cs",
+              "ToolTip": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Auth\\AuthEndpoints.cs",
+              "RelativeToolTip": "SmartSociety.Api\\Auth\\AuthEndpoints.cs",
+              "ViewState": "AgIAAHMAAAAAAAAAAAAowIIAAAAqAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-07T15:31:33.605Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 7,
+              "Title": "launchSettings.json",
+              "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Properties\\launchSettings.json",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Properties\\launchSettings.json",
+              "ToolTip": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Properties\\launchSettings.json",
+              "RelativeToolTip": "SmartSociety.Api\\Properties\\launchSettings.json",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAABAAAAAGAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
+              "WhenOpened": "2026-12-06T18:01:16.868Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 2,
+              "Title": "Program.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Program.cs",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Program.cs",
+              "ToolTip": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Program.cs",
+              "RelativeToolTip": "SmartSociety.Api\\Program.cs",
+              "ViewState": "AgIAADMBAAAAAAAAAAAowIMBAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-06T14:08:48.564Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "appsettings.json",
+              "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\appsettings.json",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\appsettings.json",
+              "ToolTip": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\appsettings.json",
+              "RelativeToolTip": "SmartSociety.Api\\appsettings.json",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAkAAAArAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
+              "WhenOpened": "2026-12-06T14:44:36.524Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Bookmark",
+              "Name": "ST:0:0:{e1b7d1f8-9b3c-49b1-8f4f-bfc63a88835d}"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
+              "Title": "InvoiceEndpoints.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Billing\\InvoiceEndpoints.cs",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Billing\\InvoiceEndpoints.cs",
+              "ToolTip": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Billing\\InvoiceEndpoints.cs",
+              "RelativeToolTip": "SmartSociety.Api\\Billing\\InvoiceEndpoints.cs",
+              "ViewState": "AgIAADIAAAAAAAAAAAAcwDkAAAAyAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-08T15:37:48.092Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 5,
+              "Title": "PaymentEndpoints.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Payments\\PaymentEndpoints.cs",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Payments\\PaymentEndpoints.cs",
+              "ToolTip": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Payments\\PaymentEndpoints.cs",
+              "RelativeToolTip": "SmartSociety.Api\\Payments\\PaymentEndpoints.cs",
+              "ViewState": "AgIAABEAAAAAAAAAAAAgwCcAAAAEAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-08T16:59:53.22Z",
+              "EditorCaption": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

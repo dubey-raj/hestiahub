@@ -1,0 +1,8 @@
+bin/
+obj/
+*.user
+*.suo
+*.log
+.env*
+appsettings.*.local.json
+/SmartSociety.Api/Properties/launchSettings.json

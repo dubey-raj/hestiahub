@@ -1,0 +1,81 @@
+using System.Text.Json;
+
+namespace SmartSociety.Api.Logging;
+
+public sealed class PrivacySafeLoggerProvider : ILoggerProvider
+{
+    public ILogger CreateLogger(string categoryName) => new PrivacySafeLogger(categoryName);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class PrivacySafeLogger(string categoryName) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (!IsEnabled(logLevel))
+            {
+                return;
+            }
+
+            string? traceId = null;
+            int? statusCode = null;
+            if (state is IEnumerable<KeyValuePair<string, object?>> properties)
+            {
+                foreach (var property in properties)
+                {
+                    if (property.Key == "TraceId" && property.Value is string value &&
+                        value.Length is > 0 and <= 128 &&
+                        value.All(character => char.IsAsciiLetterOrDigit(character) ||
+                            character is '-' or '_' or ':' or '.'))
+                    {
+                        traceId = value;
+                    }
+                    else if (property.Key == "StatusCode" && property.Value is int status &&
+                             status is >= 100 and <= 599)
+                    {
+                        statusCode = status;
+                    }
+                }
+            }
+
+            var category = categoryName.Length <= 200 &&
+                categoryName.All(character => char.IsAsciiLetterOrDigit(character) ||
+                    character is '.' or '_' or '+' or '`' or '[' or ']' or ',')
+                ? categoryName : "Other";
+            var eventName = eventId.Name is { Length: > 0 and <= 200 } name &&
+                name.All(character => char.IsAsciiLetterOrDigit(character) ||
+                    character is '.' or '_' or '-')
+                ? name : null;
+            var message = formatter(state, exception);
+            var exceptionDetail = exception?.ToString();
+            var entry = new
+            {
+                timestamp = DateTimeOffset.UtcNow,
+                level = logLevel.ToString(),
+                category,
+                eventId = eventId.Id,
+                eventName,
+                message = message.Length <= 4000
+                    ? message.Replace("\r", " ").Replace("\n", " ")
+                    : message[..4000].Replace("\r", " ").Replace("\n", " "),
+                exceptionType = exception?.GetType().FullName,
+                exceptionDetail = exceptionDetail is { Length: > 0 }
+                    ? exceptionDetail.Length <= 16000
+                        ? exceptionDetail
+                        : exceptionDetail[..16000]
+                    : null,
+                traceId,
+                statusCode
+            };
+            Console.Error.WriteLine(JsonSerializer.Serialize(entry));
+        }
+    }
+}
