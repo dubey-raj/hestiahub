@@ -151,8 +151,9 @@ limit of 120 requests per IP per minute. Authentication routes retain their stri
 20 per IP per minute. Do not place the application behind a proxy without first configuring and
 verifying trusted forwarded headers and rate-limit client identification.
 
-Application logs contain severity, component, event ID/name, exception type, and, where available,
+Production application logs contain severity, component, event ID/name, exception type, and, where available,
 trace ID and status. They do not include log messages, SQL, parameter values, or exception stacks.
+Development logging may contain message and exception details and must be treated as sensitive.
 Database error-detail and parameter logging connection settings are rejected. EF migration tooling
 and operating-system or hosting diagnostics are separate from the application logger and must be
 handled as potentially sensitive.
@@ -175,6 +176,10 @@ the server's authentication rules independently.
 These settings are safeguards, not proof of deployment readiness. Configure and verify the
 production environment before enabling the opt-in. The local `trust` database is for synthetic
 development data only.
+
+For deployment configuration, explicit migrations, coordinated backups, and recovery, see
+[`docs/deployment-operations.md`](../docs/deployment-operations.md). Deployment support does not
+replace the required production-readiness and security review.
 
 The owner chose manual database provisioning for the first platform administrator. The
 command-line bootstrap below creates the identity using ASP.NET Core Identity password hashing.
