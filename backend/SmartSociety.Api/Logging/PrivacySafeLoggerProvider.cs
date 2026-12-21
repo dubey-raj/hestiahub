@@ -2,15 +2,15 @@ using System.Text.Json;
 
 namespace SmartSociety.Api.Logging;
 
-public sealed class PrivacySafeLoggerProvider : ILoggerProvider
+public sealed class PrivacySafeLoggerProvider(bool includeDetails = false) : ILoggerProvider
 {
-    public ILogger CreateLogger(string categoryName) => new PrivacySafeLogger(categoryName);
+    public ILogger CreateLogger(string categoryName) => new PrivacySafeLogger(categoryName, includeDetails);
 
     public void Dispose()
     {
     }
 
-    private sealed class PrivacySafeLogger(string categoryName) : ILogger
+    private sealed class PrivacySafeLogger(string categoryName, bool includeDetails) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -54,8 +54,8 @@ public sealed class PrivacySafeLoggerProvider : ILoggerProvider
                 name.All(character => char.IsAsciiLetterOrDigit(character) ||
                     character is '.' or '_' or '-')
                 ? name : null;
-            var message = formatter(state, exception);
-            var exceptionDetail = exception?.ToString();
+            var message = includeDetails ? formatter(state, exception) : null;
+            var exceptionDetail = includeDetails ? exception?.ToString() : null;
             var entry = new
             {
                 timestamp = DateTimeOffset.UtcNow,
@@ -63,7 +63,7 @@ public sealed class PrivacySafeLoggerProvider : ILoggerProvider
                 category,
                 eventId = eventId.Id,
                 eventName,
-                message = message.Length <= 4000
+                message = message is null ? null : message.Length <= 4000
                     ? message.Replace("\r", " ").Replace("\n", " ")
                     : message[..4000].Replace("\r", " ").Replace("\n", " "),
                 exceptionType = exception?.GetType().FullName,
