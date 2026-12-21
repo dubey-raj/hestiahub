@@ -93,3 +93,12 @@ motion, keyboard labels, and mobile navigation are part of the shared presentati
 
 Run `npm run build` to type-check and build. The UI reskin validation matrix is documented in
 `specs/004-ui-reskin/quickstart.md`. Test cases are deferred under the project constitution.
+
+## Production deployment
+
+The production frontend is served by the backend at the same HTTPS origin as `/api`. The IIS
+publish script clears inherited `VITE_*` settings and rejects local Vite environment files; the
+container build excludes them. For host prerequisites and deployment steps, see
+[Windows IIS](../docs/deployment-iis.md), [Linux containers](../docs/deployment-linux.md), and
+[shared operations](../docs/deployment-operations.md). Deployment support does not constitute
+production-readiness approval.
