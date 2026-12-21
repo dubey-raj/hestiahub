@@ -50,7 +50,7 @@ if (provisionFirstAdmin && args.Length != 1)
 var builder = WebApplication.CreateBuilder(provisionFirstAdmin ? [] : args);
 builder.Configuration["Application:ContentRoot"] = builder.Environment.ContentRootPath;
 builder.Logging.ClearProviders();
-builder.Logging.AddProvider(new PrivacySafeLoggerProvider());
+builder.Logging.AddProvider(new PrivacySafeLoggerProvider(builder.Environment.IsDevelopment()));
 
 var connectionString = builder.Configuration.GetConnectionString("Society");
 if (string.IsNullOrWhiteSpace(connectionString))
@@ -153,6 +153,11 @@ if (enableEndpoints && !builder.Environment.IsDevelopment())
         .SetApplicationName("SmartSociety")
         .PersistKeysToFileSystem(new DirectoryInfo(keyDirectory))
         .ProtectKeysWithCertificate(certificate);
+
+    if (!provisionFirstAdmin)
+    {
+        DocumentStore.ValidateConfiguration(builder.Configuration);
+    }
 }
 
 builder.Services.AddIdentityCore<IdentityUser>(options =>
@@ -339,6 +344,12 @@ app.Use((context, next) =>
     AccessAudit.MarkRateLimitPassed(context);
     return next(context);
 });
+app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase),
+    branch =>
+    {
+        branch.UseDefaultFiles();
+        branch.UseStaticFiles();
+    });
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -385,5 +396,20 @@ else
     app.Logger.LogWarning(new EventId(1003, "AuthenticationEndpointsDisabled"),
         "Authentication endpoints are disabled pending PostgreSQL verification.");
 }
+
+app.MapFallback((HttpContext context) =>
+{
+    if ((!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method)) ||
+        context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) ||
+        context.Request.GetTypedHeaders().Accept?.Any(value =>
+            string.Equals(value.MediaType.Value, "text/html", StringComparison.OrdinalIgnoreCase)) != true ||
+        string.IsNullOrEmpty(app.Environment.WebRootPath))
+    {
+        return Results.NotFound();
+    }
+
+    var indexPath = Path.Combine(app.Environment.WebRootPath, "index.html");
+    return File.Exists(indexPath) ? Results.File(indexPath, "text/html") : Results.NotFound();
+});
 
 app.Run();
