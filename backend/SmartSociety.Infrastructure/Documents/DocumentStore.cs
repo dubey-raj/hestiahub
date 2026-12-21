@@ -126,7 +126,11 @@ public sealed class DocumentStore(
         return new DocumentDownload(document.FileName, document.MediaType, content, document.Size);
     }
 
-    private string GetRoot()
+    public static void ValidateConfiguration(IConfiguration configuration) => _ = GetRoot(configuration);
+
+    private string GetRoot() => GetRoot(configuration);
+
+    private static string GetRoot(IConfiguration configuration)
     {
         var configured = configuration["Documents:RootDirectory"];
         if (string.IsNullOrWhiteSpace(configured) || !Path.IsPathFullyQualified(configured) ||
