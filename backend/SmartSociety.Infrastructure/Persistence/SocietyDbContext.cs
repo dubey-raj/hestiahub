@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Societies;
 using SmartSociety.Infrastructure.Security;
@@ -691,5 +692,38 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                 .HasPrincipalKey(item => new { item.Id, item.SocietyId, item.InvoiceId })
                 .OnDelete(DeleteBehavior.Restrict);
         });
+
+        ConfigureCivilDateConversions(builder);
+    }
+
+    private static void ConfigureCivilDateConversions(ModelBuilder builder)
+    {
+        var civilDateConverter = new ValueConverter<CivilDate, DateOnly>(
+            value => new DateOnly(value.Year, value.Month, value.Day),
+            value => new CivilDate(value.Year, value.Month, value.Day));
+        var nullableCivilDateConverter = new ValueConverter<CivilDate?, DateOnly?>(
+            value => value.HasValue
+                ? new DateOnly(value.Value.Year, value.Value.Month, value.Value.Day)
+                : null,
+            value => value.HasValue
+                ? new CivilDate(value.Value.Year, value.Value.Month, value.Value.Day)
+                : null);
+
+        foreach (var entityType in builder.Model.GetEntityTypes())
+        {
+            foreach (var property in entityType.GetProperties())
+            {
+                if (property.ClrType == typeof(CivilDate))
+                {
+                    property.SetValueConverter(civilDateConverter);
+                    property.SetColumnType("date");
+                }
+                else if (property.ClrType == typeof(CivilDate?))
+                {
+                    property.SetValueConverter(nullableCivilDateConverter);
+                    property.SetColumnType("date");
+                }
+            }
+        }
     }
 }

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using SmartSociety.Application.Auditing;
 using SmartSociety.Application.Documents;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Documents;
 using SmartSociety.Infrastructure.Persistence;
@@ -9,41 +10,24 @@ using SmartSociety.Infrastructure.Persistence;
 namespace SmartSociety.Infrastructure.Documents;
 
 public sealed class DocumentStore(
-    IConfiguration configuration, SocietyDbContext db, IAuditWriter audit, TimeProvider timeProvider)
+    IConfiguration configuration, SocietyDbContext db, SmartSociety.Application.Auditing.IAuditWriter audit,
+    IClock clock, DocumentWorkflows workflows)
     : IDocumentStore
 {
-    public const long MaximumSize = 5 * 1024 * 1024;
-
-    private static readonly Dictionary<string, (string MediaType, string Extension)> AllowedFiles =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            [".pdf"] = ("application/pdf", ".pdf"),
-            [".jpg"] = ("image/jpeg", ".jpg"),
-            [".jpeg"] = ("image/jpeg", ".jpeg"),
-            [".png"] = ("image/png", ".png"),
-            [".docx"] = ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"),
-            [".xlsx"] = ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx")
-        };
+    public const long MaximumSize = DocumentWorkflows.MaximumSize;
 
     public async Task<StoredDocument> StoreAsync(
         string actorId, string traceId, Guid societyId, string ownerType, Guid ownerId,
         string fileName, string mediaType, long size, Stream content,
         CancellationToken cancellationToken)
     {
-        if (size is <= 0 or > MaximumSize)
-            throw new InvalidOperationException("The file size must be between 1 byte and 5 MB.");
-        var extension = Path.GetExtension(fileName);
-        if (string.IsNullOrWhiteSpace(extension) || !AllowedFiles.TryGetValue(extension, out var allowed) ||
-            !string.Equals(mediaType, allowed.MediaType, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The file type is not allowed.");
-        if (fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            throw new InvalidOperationException("The file name is invalid.");
-        if (ownerType != "Resident" || !await db.Residents.AnyAsync(item =>
+        var allowed = workflows.ValidateMetadata(fileName, mediaType, size);
+        workflows.ValidateOwnerType(ownerType);
+        if (!await db.Residents.AnyAsync(item =>
                 item.Id == ownerId && item.SocietyId == societyId, cancellationToken))
             throw new InvalidOperationException("The document owner does not belong to this society.");
-        if (content is null || !content.CanRead || content.CanSeek && content.Length != size)
-            throw new InvalidOperationException("The uploaded file stream is invalid.");
-        await ValidateSignature(content, extension, cancellationToken);
+        await workflows.ValidateContentAsync(
+            content, size, allowed.Extension, cancellationToken);
 
         var root = GetRoot();
         var societyDirectory = Path.GetFullPath(Path.Combine(root, societyId.ToString("D")));
@@ -68,12 +52,10 @@ public sealed class DocumentStore(
                     if (read == 0)
                         break;
                     written += read;
-                    if (written > MaximumSize)
-                        throw new InvalidOperationException("The uploaded file exceeds 5 MB.");
+                    workflows.ValidateMaximumWrittenLength(written);
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                 }
-                if (written != size)
-                    throw new InvalidOperationException("The uploaded file length changed.");
+                workflows.ValidateWrittenLength(written, size);
                 await output.FlushAsync(cancellationToken);
             }
             File.Move(temporaryPath, finalPath);
@@ -82,14 +64,14 @@ public sealed class DocumentStore(
                 Id = Guid.NewGuid(), SocietyId = societyId, OwnerType = ownerType,
                 OwnerId = ownerId, FileName = Path.GetFileName(fileName), MediaType = allowed.MediaType,
                 Size = size, StorageName = storageName, UploadedBy = actorId,
-                UploadedAt = timeProvider.GetUtcNow()
+                UploadedAt = clock.UtcNow
             };
             db.Documents.Add(document);
             audit.Stage(new AuditEvent
             {
                 Id = Guid.NewGuid(), ActorId = actorId, SocietyId = societyId,
                 Action = "Upload", ResourceType = "Document", ResourceId = document.Id,
-                OccurredAt = timeProvider.GetUtcNow(), Outcome = AuditOutcome.Succeeded, TraceId = traceId
+                OccurredAt = clock.UtcNow, Outcome = AuditOutcome.Succeeded, TraceId = traceId
             });
             await db.SaveChangesAsync(cancellationToken);
             return new StoredDocument(
@@ -98,9 +80,9 @@ public sealed class DocumentStore(
         }
         catch
         {
-            if (File.Exists(temporaryPath))
+            if (workflows.ShouldRemove(File.Exists(temporaryPath)))
                 File.Delete(temporaryPath);
-            if (File.Exists(finalPath))
+            if (workflows.ShouldRemove(File.Exists(finalPath)))
                 File.Delete(finalPath);
             throw;
         }
@@ -147,30 +129,6 @@ public sealed class DocumentStore(
         return root;
     }
 
-    private static async Task ValidateSignature(
-        Stream stream, string extension, CancellationToken cancellationToken)
-    {
-        stream.Position = 0;
-        var prefix = new byte[8];
-        var read = await stream.ReadAsync(prefix, cancellationToken);
-        var valid = extension.ToLowerInvariant() switch
-        {
-            ".pdf" => read >= 5 && prefix[0] == 0x25 && prefix[1] == 0x50 &&
-                prefix[2] == 0x44 && prefix[3] == 0x46 && prefix[4] == 0x2D,
-            ".jpg" or ".jpeg" => read >= 3 &&
-                prefix[0] == 0xFF && prefix[1] == 0xD8 && prefix[2] == 0xFF,
-            ".png" => read >= 8 && prefix[0] == 0x89 && prefix[1] == 0x50 &&
-                prefix[2] == 0x4E && prefix[3] == 0x47 && prefix[4] == 0x0D &&
-                prefix[5] == 0x0A && prefix[6] == 0x1A && prefix[7] == 0x0A,
-            ".docx" or ".xlsx" => read >= 4 && prefix[0] == 0x50 && prefix[1] == 0x4B &&
-                prefix[2] == 0x03 && prefix[3] == 0x04,
-            _ => false
-        };
-        stream.Position = 0;
-        if (!valid)
-            throw new InvalidOperationException("The file content does not match its declared type.");
-    }
-
     private static void EnsureWithin(string root, string path)
     {
         if (!IsWithin(root, path))
@@ -182,3 +140,4 @@ public sealed class DocumentStore(
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar,
             StringComparison.OrdinalIgnoreCase);
 }
+

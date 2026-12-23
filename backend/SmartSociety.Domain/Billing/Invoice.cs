@@ -36,8 +36,8 @@ public sealed class ChargeRule
     public required string InvoiceGroup { get; set; }
     public ChargeApplicability Applicability { get; set; }
     public ChargeQuantitySource QuantitySource { get; set; }
-    public DateOnly EffectiveFrom { get; set; }
-    public DateOnly? EffectiveUntil { get; set; }
+    public CivilDate EffectiveFrom { get; set; }
+    public CivilDate? EffectiveUntil { get; set; }
     public int Version { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public required string CreatedBy { get; set; }
@@ -48,9 +48,9 @@ public sealed class BillingCycle
     public Guid Id { get; set; }
     public Guid SocietyId { get; set; }
     public required string Name { get; set; }
-    public DateOnly StartDate { get; set; }
-    public DateOnly EndDate { get; set; }
-    public DateOnly DueDate { get; set; }
+    public CivilDate StartDate { get; set; }
+    public CivilDate EndDate { get; set; }
+    public CivilDate DueDate { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public required string CreatedBy { get; set; }
 }
@@ -76,8 +76,8 @@ public sealed class Invoice
     public Guid FlatId { get; set; }
     public Guid CycleId { get; set; }
     public required string InvoiceGroup { get; set; }
-    public DateOnly IssueDate { get; set; }
-    public DateOnly DueDate { get; set; }
+    public CivilDate IssueDate { get; set; }
+    public CivilDate DueDate { get; set; }
     public InvoiceStatus Status { get; set; }
     public decimal Subtotal { get; set; }
     public decimal TaxTotal { get; set; }

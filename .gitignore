@@ -56,3 +56,5 @@ CodeCoverage/
 TestResult.xml
 nunit-*.xml
 /backend/.vs
+/backend/.vs/SmartSociety
+/backend/.vs

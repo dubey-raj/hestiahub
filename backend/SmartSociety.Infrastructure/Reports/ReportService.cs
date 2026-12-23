@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Reports;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Domain.Payments;
 using SmartSociety.Domain.Residents;
@@ -13,64 +14,17 @@ using SmartSociety.Infrastructure.Persistence;
 namespace SmartSociety.Infrastructure.Reports;
 
 public sealed class ReportService(
-    SocietyDbContext db, IPenaltyCalculator penalties, TimeProvider timeProvider) : IReportService
+    SocietyDbContext db, IPenaltyCalculator penalties, IClock clock,
+    ReportWorkflows workflows) : IReportService
 {
-    private static readonly IReadOnlyDictionary<string, ReportColumn[]> Columns =
-        new Dictionary<string, ReportColumn[]>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["collection"] =
-            [
-                new("buildingName", "Building"), new("wingName", "Wing"),
-                new("flatIdentifier", "Flat"),
-                new("paymentDate", "Payment date"), new("amount", "Amount"),
-                new("mode", "Mode"), new("status", "Status")
-            ],
-            ["dues"] =
-            [
-                new("invoiceId", "Invoice ID"), new("buildingName", "Building"),
-                new("wingName", "Wing"), new("flatIdentifier", "Flat"),
-                new("issueDate", "Issue date"),
-                new("dueDate", "Due date"), new("billed", "Billed"),
-                new("collected", "Collected"), new("originalOutstanding", "Original outstanding"),
-                new("penaltyDue", "Penalty due"), new("outstanding", "Total payable"),
-                new("status", "Status")
-            ],
-            ["payment-history"] =
-            [
-                new("paymentId", "Payment ID"), new("buildingName", "Building"),
-                new("wingName", "Wing"), new("flatIdentifier", "Flat"),
-                new("paymentDate", "Payment date"),
-                new("amount", "Amount"), new("mode", "Mode"),
-                new("payerReference", "Payer"), new("externalReference", "Reference"),
-                new("status", "Status")
-            ],
-            ["occupancy"] =
-            [
-                new("buildingName", "Building"), new("wingName", "Wing"),
-                new("flatIdentifier", "Flat"),
-                new("type", "Type"), new("area", "Area"),
-                new("occupancyStatus", "Occupancy status"),
-                new("occupants", "Occupants"), new("asOfDate", "As of")
-            ],
-            ["defaulters"] =
-            [
-                new("buildingName", "Building"), new("wingName", "Wing"),
-                new("flatIdentifier", "Flat"), new("outstanding", "Total pending amount"),
-                new("lastPaidMonthYear", "Last paid"), new("daysOverdue", "Days overdue")
-            ],
-            ["annual-maintenance-collection"] =
-            [
-                new("flatIdentifier", "Flat")
-            ]
-        };
-
     public async Task<ReportPage> GetAsync(
         string userId, IReadOnlyList<string> roles, Guid societyId, ReportFilter filter,
         CancellationToken cancellationToken)
     {
-        Validate(filter);
-        EnsureReportAccess(roles, filter.ReportType);
-        IReadOnlyList<ReportColumn> columns = Columns[filter.ReportType];
+        workflows.Validate(filter);
+        workflows.EnsureAccess(roles, filter.ReportType);
+        IReadOnlyList<ReportColumn> columns = workflows.GetColumns(
+            filter.ReportType);
         ReportFinancialYears? financialYears = null;
         List<Dictionary<string, string>> rows;
         if (string.Equals(
@@ -95,9 +49,11 @@ public sealed class ReportService(
                 _ => throw new ReportValidationException("Unsupported report type.")
             };
         }
-        var sorted = SortRows(rows, CanonicalSortKey(filter), filter.Direction);
+        var sorted = workflows.SortRows(
+            rows, workflows.CanonicalSortKey(filter), filter.Direction);
         var total = sorted.Count;
-        var page = sorted.Skip(CheckedOffset(filter.Page, filter.PageSize))
+        var page = sorted.Skip(
+                workflows.CheckedOffset(filter.Page, filter.PageSize))
             .Take(filter.PageSize).ToList();
         return new ReportPage(
             page, columns, filter.Page, filter.PageSize, total, financialYears);
@@ -107,32 +63,34 @@ public sealed class ReportService(
         string userId, IReadOnlyList<string> roles, Guid societyId, ReportFilter filter,
         string format, CancellationToken cancellationToken)
     {
-        if (!string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(format, "xlsx", StringComparison.OrdinalIgnoreCase))
-            throw new ReportValidationException("Format must be pdf or xlsx.");
+        var exportFormat = workflows.ValidateExport(filter, format);
         var isAnnualMaintenanceCollection = string.Equals(
             filter.ReportType, "annual-maintenance-collection", StringComparison.OrdinalIgnoreCase);
-        if (isAnnualMaintenanceCollection &&
-            string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
-            throw new ReportValidationException(
-                "Annual maintenance collection summary is available as Excel only.");
         ReportPage report;
         if (string.Equals(filter.ReportType, "defaulters", StringComparison.OrdinalIgnoreCase))
         {
-            Validate(filter);
-            EnsureReportAccess(roles, filter.ReportType);
-            var rows = SortRows(
+            workflows.Validate(filter);
+            workflows.EnsureAccess(roles, filter.ReportType);
+            var rows = workflows.SortRows(
                 await DefaultersAsync(societyId, cancellationToken),
-                CanonicalSortKey(filter), filter.Direction);
-            report = new ReportPage(rows, Columns[filter.ReportType], 1, Math.Max(1, rows.Count), rows.Count);
+                workflows.CanonicalSortKey(filter), filter.Direction);
+            report = new ReportPage(
+                rows,
+                workflows.GetColumns(filter.ReportType),
+                1,
+                Math.Max(1, rows.Count),
+                rows.Count);
         }
         else if (isAnnualMaintenanceCollection)
         {
-            Validate(filter);
-            EnsureReportAccess(roles, filter.ReportType);
+            workflows.Validate(filter);
+            workflows.EnsureAccess(roles, filter.ReportType);
             var summary = await AnnualMaintenanceCollectionAsync(
                 societyId, filter.FinancialYear, cancellationToken);
-            var rows = SortRows(summary.Rows, CanonicalSortKey(filter), filter.Direction);
+            var rows = workflows.SortRows(
+                summary.Rows,
+                workflows.CanonicalSortKey(filter),
+                filter.Direction);
             report = new ReportPage(
                 rows, summary.Columns, 1, Math.Max(1, rows.Count), rows.Count,
                 summary.FinancialYears, summary.Worksheets);
@@ -141,15 +99,13 @@ public sealed class ReportService(
         {
             report = await GetAsync(userId, roles, societyId, filter, cancellationToken);
         }
-        var extension = format.ToLowerInvariant();
-        var content = extension == "pdf"
+        var extension = exportFormat.Extension;
+        var content = exportFormat.Extension == "pdf"
             ? ReportPdfSerializer.Serialize(filter.ReportType, report)
             : XlsxReportSerializer.Serialize(report);
         return new ReportExport(
-            extension == "pdf"
-                ? "application/pdf"
-                : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            $"{filter.ReportType}-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}.{extension}",
+            exportFormat.ContentType,
+            $"{filter.ReportType}-{clock.UtcNow:yyyyMMddHHmmss}.{extension}",
             content);
     }
 
@@ -160,24 +116,24 @@ public sealed class ReportService(
             .Where(item => item.Id == societyId)
             .Select(item => item.FinancialYearDefinition)
             .SingleAsync(cancellationToken);
-        var startMonth = FinancialYearStartMonth(definition);
+        var startMonth = workflows.FinancialYearStartMonth(definition);
         var today = IndiaToday();
-        var currentFinancialYear = FinancialYearStartYear(today, startMonth);
+        var currentFinancialYear = workflows.FinancialYearStartYear(today, startMonth);
         var firstPaymentDate = await db.Payments.AsNoTracking()
             .Where(item => item.SocietyId == societyId && item.Status == PaymentStatus.Recorded)
             .OrderBy(item => item.PaymentDate)
-            .Select(item => (DateOnly?)item.PaymentDate)
+            .Select(item => (CivilDate?)item.PaymentDate)
             .FirstOrDefaultAsync(cancellationToken);
         var firstFinancialYear = firstPaymentDate is null
             ? currentFinancialYear
-            : Math.Min(currentFinancialYear, FinancialYearStartYear(firstPaymentDate.Value, startMonth));
+            : Math.Min(currentFinancialYear, workflows.FinancialYearStartYear(firstPaymentDate.Value, startMonth));
         var availableYears = Enumerable.Range(
             firstFinancialYear, currentFinancialYear - firstFinancialYear + 1).ToList();
         var selectedFinancialYear = requestedFinancialYear ?? currentFinancialYear;
         if (!availableYears.Contains(selectedFinancialYear))
             throw new ReportValidationException("The selected financial year is not available.");
 
-        var yearStart = new DateOnly(selectedFinancialYear, startMonth, 1);
+        var yearStart = new CivilDate(selectedFinancialYear, startMonth, 1);
         var yearEndExclusive = yearStart.AddYears(1);
         var payments = await db.Payments.AsNoTracking()
             .Where(item => item.SocietyId == societyId && item.Status == PaymentStatus.Recorded &&
@@ -252,9 +208,9 @@ public sealed class ReportService(
                 var month = yearStart.AddMonths(offset);
                 var amount = totalsByFlatAndMonth.GetValueOrDefault((flat.Id, month.Month));
                 total += amount;
-                fields.Add((MonthColumnKey(month.Month), amount == 0 ? "" : Money(amount)));
+                fields.Add((MonthColumnKey(month.Month), amount == 0 ? "" : workflows.Money(amount)));
             }
-            fields.Add(("total", Money(total)));
+            fields.Add(("total", workflows.Money(total)));
             rows.Add(Row(fields.ToArray()));
         }
 
@@ -268,7 +224,7 @@ public sealed class ReportService(
             .ThenBy(group => group.Key.WingName, StringComparer.OrdinalIgnoreCase)
             .Select(group =>
             {
-                var sheetRows = SortRows(group.ToList(), "flatIdentifier", "asc");
+                var sheetRows = workflows.SortRows(group.ToList(), "flatIdentifier", "asc");
                 var monthTotals = columns
                     .Where(column => column.Key.StartsWith("month", StringComparison.Ordinal))
                     .ToDictionary(
@@ -289,8 +245,8 @@ public sealed class ReportService(
                 };
                 foreach (var column in columns.Where(column =>
                              column.Key.StartsWith("month", StringComparison.Ordinal)))
-                    totalFields.Add((column.Key, Money(monthTotals[column.Key])));
-                totalFields.Add(("total", Money(monthTotals.Values.Sum())));
+                    totalFields.Add((column.Key, workflows.Money(monthTotals[column.Key])));
+                totalFields.Add(("total", workflows.Money(monthTotals.Values.Sum())));
                 sheetRows.Add(Row(totalFields.ToArray()));
                 return new ReportWorksheet(
                     $"{group.Key.BuildingName} - {group.Key.WingName}", sheetRows);
@@ -325,7 +281,7 @@ public sealed class ReportService(
             .GroupBy(item => item.InvoiceId)
             .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.Amount) })
             .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, cancellationToken);
-        var overdueItems = new List<(Guid FlatId, string FlatIdentifier, DateOnly DueDate, decimal Outstanding)>();
+        var overdueItems = new List<(Guid FlatId, string FlatIdentifier, CivilDate DueDate, decimal Outstanding)>();
         foreach (var item in invoices)
         {
             if (item.invoice.DueDate >= today)
@@ -369,7 +325,7 @@ public sealed class ReportService(
                 ("buildingName", location.BuildingName),
                 ("wingName", location.WingName),
                 ("flatIdentifier", item.FlatIdentifier),
-                ("outstanding", Money(item.Outstanding)),
+                ("outstanding", workflows.Money(item.Outstanding)),
                 ("lastPaidMonthYear", lastPaid == default
                     ? "Never"
                     : lastPaid.ToString("MMMM yyyy", CultureInfo.InvariantCulture)),
@@ -386,7 +342,7 @@ public sealed class ReportService(
             .Join(db.Flats.AsNoTracking().Where(item => item.SocietyId == societyId),
                 payment => payment.FlatId, flat => flat.Id, (payment, flat) => new { payment, flat })
             .ToListAsync(cancellationToken);
-        var filteredRows = rows.Where(item => InRange(item.payment.PaymentDate, filter)).ToList();
+        var filteredRows = rows.Where(item => workflows.InRange(item.payment.PaymentDate, filter)).ToList();
         var locations = await FlatLocationsAsync(
             societyId, filteredRows.Select(item => item.flat.Id).Distinct().ToList(), cancellationToken);
         return filteredRows.Select(item =>
@@ -397,7 +353,7 @@ public sealed class ReportService(
                 ("wingName", location.WingName),
                 ("flatIdentifier", item.flat.Identifier),
                 ("paymentDate", item.payment.PaymentDate.ToString("yyyy-MM-dd")),
-                ("amount", Money(item.payment.Amount)),
+                ("amount", workflows.Money(item.payment.Amount)),
                 ("mode", item.payment.Mode),
                 ("status", item.payment.Status.ToString()));
         }).ToList();
@@ -436,7 +392,7 @@ public sealed class ReportService(
         var locations = await FlatLocationsAsync(
             societyId, invoices.Select(item => item.flat.Id).Distinct().ToList(), cancellationToken);
         var dueRows = new List<Dictionary<string, string>>();
-        foreach (var item in invoices.Where(item => InRange(item.invoice.IssueDate, filter)))
+        foreach (var item in invoices.Where(item => workflows.InRange(item.invoice.IssueDate, filter)))
         {
             var collected = paid.GetValueOrDefault(item.invoice.Id) +
                 reversed.GetValueOrDefault(item.invoice.Id);
@@ -455,42 +411,17 @@ public sealed class ReportService(
                 ("flatIdentifier", item.flat.Identifier),
                 ("issueDate", item.invoice.IssueDate.ToString("yyyy-MM-dd")),
                 ("dueDate", item.invoice.DueDate.ToString("yyyy-MM-dd")),
-                ("billed", Money(item.invoice.Total)),
-                ("collected", Money(collected)),
-                ("originalOutstanding", Money(originalOutstanding)),
-                ("penaltyDue", Money(penalty.Due)),
-                ("outstanding", Money(outstanding)),
+                ("billed", workflows.Money(item.invoice.Total)),
+                ("collected", workflows.Money(collected)),
+                ("originalOutstanding", workflows.Money(originalOutstanding)),
+                ("penaltyDue", workflows.Money(penalty.Due)),
+                ("outstanding", workflows.Money(outstanding)),
                 ("status", item.invoice.Status.ToString())));
         }
         return dueRows;
     }
 
-    private DateOnly IndiaToday() =>
-        DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
-
-    private static int FinancialYearStartMonth(string definition)
-    {
-        if (string.IsNullOrWhiteSpace(definition))
-            throw new ReportValidationException("The society financial year definition is empty.");
-        var dateTimeFormat = CultureInfo.InvariantCulture.DateTimeFormat;
-        var tokens = definition.Split(
-            ['-', '/', ' ', '–', '—', ':', ','],
-            StringSplitOptions.RemoveEmptyEntries);
-        foreach (var token in tokens)
-        {
-            for (var month = 1; month <= 12; month++)
-            {
-                if (token.Equals(dateTimeFormat.GetMonthName(month), StringComparison.OrdinalIgnoreCase) ||
-                    token.Equals(dateTimeFormat.GetAbbreviatedMonthName(month), StringComparison.OrdinalIgnoreCase))
-                    return month;
-            }
-        }
-        throw new ReportValidationException(
-            $"The society financial year definition '{definition}' must include a valid start month.");
-    }
-
-    private static int FinancialYearStartYear(DateOnly date, int startMonth) =>
-        date.Month >= startMonth ? date.Year : date.Year - 1;
+    private CivilDate IndiaToday() => clock.IndiaToday();
 
     private static string MonthColumnKey(int month) => $"month{month:D2}";
 
@@ -509,7 +440,7 @@ public sealed class ReportService(
         if (allowedFlats is not null)
             payments = payments.Where(item =>
                 allowedFlats.Contains((item.payment.FlatId, item.payment.PaymentDate))).ToList();
-        var filteredPayments = payments.Where(item => InRange(item.payment.PaymentDate, filter)).ToList();
+        var filteredPayments = payments.Where(item => workflows.InRange(item.payment.PaymentDate, filter)).ToList();
         var locations = await FlatLocationsAsync(
             societyId, filteredPayments.Select(item => item.payment.FlatId).Distinct().ToList(),
             cancellationToken);
@@ -522,7 +453,7 @@ public sealed class ReportService(
                 ("wingName", location.WingName),
                 ("flatIdentifier", item.flat.Identifier),
                 ("paymentDate", item.payment.PaymentDate.ToString("yyyy-MM-dd")),
-                ("amount", Money(item.payment.Amount)),
+                ("amount", workflows.Money(item.payment.Amount)),
                 ("mode", item.payment.Mode),
                 ("payerReference", item.payment.PayerReference),
                 ("externalReference", item.payment.ExternalReference ?? ""),
@@ -533,9 +464,9 @@ public sealed class ReportService(
     private async Task<List<Dictionary<string, string>>> OccupancyAsync(
         Guid societyId, ReportFilter filter, CancellationToken cancellationToken)
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(5.5).Date);
+        var today = IndiaToday();
         var asOf = filter.To ?? today;
-        var from = filter.From ?? DateOnly.MinValue;
+        var from = filter.From ?? CivilDate.MinValue;
         var flats = await db.Flats.AsNoTracking()
             .Where(item => item.SocietyId == societyId).ToListAsync(cancellationToken);
         var locations = await FlatLocationsAsync(
@@ -579,9 +510,9 @@ public sealed class ReportService(
             item => item.Id, item => new FlatLocation(item.BuildingName, item.WingName));
     }
 
-    private async Task<HashSet<(Guid FlatId, DateOnly Date)>?> OwnerFlatScopeAsync(
+    private async Task<HashSet<(Guid FlatId, CivilDate Date)>?> OwnerFlatScopeAsync(
         string userId, IReadOnlyList<string> roles, Guid societyId,
-        IEnumerable<(Guid FlatId, DateOnly Date)> records, CancellationToken cancellationToken)
+        IEnumerable<(Guid FlatId, CivilDate Date)> records, CancellationToken cancellationToken)
     {
         if (roles.Contains(SocietyRoleNames.SocietyAdministrator) ||
             roles.Contains(SocietyRoleNames.Treasurer))
@@ -603,66 +534,6 @@ public sealed class ReportService(
             .ToHashSet();
         return scope;
     }
-
-    private static void EnsureReportAccess(IReadOnlyList<string> roles, string reportType)
-    {
-        if (roles.Contains(SocietyRoleNames.SocietyAdministrator) ||
-            roles.Contains(SocietyRoleNames.Treasurer))
-            return;
-        throw new ReportAuthorizationException("This report is not available for the current role.");
-    }
-
-    private static void Validate(ReportFilter filter)
-    {
-        if (!Columns.ContainsKey(filter.ReportType))
-            throw new ReportValidationException(
-                "Report type must be collection, dues, payment-history, occupancy, defaulters, or annual-maintenance-collection.");
-        if (filter.From is not null && filter.To is not null && filter.From > filter.To)
-            throw new ReportValidationException("The from date cannot be after the to date.");
-        if (filter.Page < 1 || filter.PageSize is < 1 or > 100)
-            throw new ReportValidationException("Invalid pagination.");
-        if (!Columns[filter.ReportType].Any(column =>
-                string.Equals(column.Key, filter.Sort, StringComparison.OrdinalIgnoreCase)))
-            throw new ReportValidationException($"Sort is invalid for the {filter.ReportType} report.");
-        if (filter.Direction is not ("asc" or "desc"))
-            throw new ReportValidationException("Direction must be asc or desc.");
-    }
-
-    private static string CanonicalSortKey(ReportFilter filter) =>
-        Columns[filter.ReportType]
-            .Single(column => string.Equals(
-                column.Key, filter.Sort, StringComparison.OrdinalIgnoreCase))
-            .Key;
-
-    private static List<Dictionary<string, string>> SortRows(
-        List<Dictionary<string, string>> rows, string sort, string direction)
-    {
-        var ordered = direction == "desc"
-            ? rows.OrderByDescending(row => SortValue(row[sort]))
-            : rows.OrderBy(row => SortValue(row[sort]));
-        return ordered.ThenBy(row => row.Values.FirstOrDefault() ?? "").ToList();
-    }
-
-    private static object SortValue(string value) =>
-        DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var date) ? date :
-        decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture,
-            out var number) ? number : value;
-
-    private static bool InRange(DateOnly value, ReportFilter filter) =>
-        (filter.From is null || value >= filter.From) &&
-        (filter.To is null || value <= filter.To);
-
-    private static int CheckedOffset(int page, int pageSize)
-    {
-        var offset = ((long)page - 1) * pageSize;
-        return offset > int.MaxValue
-            ? throw new ReportValidationException("The requested page is too large.")
-            : (int)offset;
-    }
-
-    private static string Money(decimal amount) =>
-        amount.ToString("0.00", CultureInfo.InvariantCulture);
 
     private static Dictionary<string, string> Row(params (string Key, string Value)[] fields) =>
         fields.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
@@ -896,3 +767,4 @@ public static class XlsxReportSerializer
     private sealed record Worksheet(
         string Name, IReadOnlyList<Dictionary<string, string>> Items);
 }
+

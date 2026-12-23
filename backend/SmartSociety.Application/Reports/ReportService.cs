@@ -19,8 +19,8 @@ public sealed record ReportWorksheet(
 
 public sealed record ReportFilter(
     string ReportType,
-    DateOnly? From,
-    DateOnly? To,
+    CivilDate? From,
+    CivilDate? To,
     int Page,
     int PageSize,
     string Sort,

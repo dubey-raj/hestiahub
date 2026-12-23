@@ -330,9 +330,9 @@ public sealed record ResidentRequest(
     string FullName, string? Email, string? Phone, string? EmergencyContact, string? UserId,
     string? Status = null);
 public sealed record FamilyRequest(string Name, string Relationship);
-public sealed record OwnershipRequest(Guid ResidentId, DateOnly EffectiveFrom, DateOnly? EffectiveUntil);
+public sealed record OwnershipRequest(Guid ResidentId, CivilDate EffectiveFrom, CivilDate? EffectiveUntil);
 public sealed record OccupancyRequest(
-    Guid ResidentId, string OccupantType, DateOnly MoveInDate, DateOnly? MoveOutDate);
+    Guid ResidentId, string OccupantType, CivilDate MoveInDate, CivilDate? MoveOutDate);
 public sealed record DirectoryRulesRequest(IReadOnlyList<DirectoryRule> Items);
 public sealed class UploadDocumentRequest
 {

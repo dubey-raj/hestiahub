@@ -6,11 +6,11 @@ public sealed record CollectionPage<T>(IReadOnlyList<T> Items, int Page, int Pag
 
 public sealed record ChargeRuleRecord(
     Guid Id, string Name, string Category, string Basis, decimal Rate, decimal TaxRate,
-    DateOnly EffectiveFrom, DateOnly? EffectiveUntil, Guid? FlatId, int Version,
+    CivilDate EffectiveFrom, CivilDate? EffectiveUntil, Guid? FlatId, int Version,
     string InvoiceGroup, string Applicability, string QuantitySource);
 
 public sealed record BillingCycleRecord(
-    Guid Id, string Name, DateOnly StartDate, DateOnly EndDate, DateOnly DueDate);
+    Guid Id, string Name, CivilDate StartDate, CivilDate EndDate, CivilDate DueDate);
 
 public sealed record InvoiceLineRecord(
     Guid Id, string Category, string LineCategory, string RuleName, int RuleVersion, string Basis, decimal Quantity,
@@ -18,15 +18,15 @@ public sealed record InvoiceLineRecord(
 
 public sealed record InvoiceSummary(
     Guid Id, Guid FlatId, string FlatIdentifier, Guid CycleId, string CycleName,
-    DateOnly IssueDate, DateOnly DueDate, string Status, decimal Total, decimal OriginalOutstanding,
+    CivilDate IssueDate, CivilDate DueDate, string Status, decimal Total, decimal OriginalOutstanding,
     decimal PenaltyDue, decimal TotalPayable, string Currency, string InvoiceGroup,
     PenaltyProjection Penalty);
 
 public sealed record InvoiceDetail(
     Guid Id, Guid FlatId, string FlatIdentifier, IReadOnlyList<string> OwnerNames,
     string SocietyName, string SocietyAddress, Guid CycleId, string CycleName,
-    DateOnly PeriodStartDate, DateOnly PeriodEndDate,
-    DateOnly IssueDate, DateOnly DueDate, string Status, decimal Subtotal, decimal TaxTotal,
+    CivilDate PeriodStartDate, CivilDate PeriodEndDate,
+    CivilDate IssueDate, CivilDate DueDate, string Status, decimal Subtotal, decimal TaxTotal,
     decimal Total, decimal OriginalOutstanding, decimal PenaltyDue, decimal TotalPayable,
     string Currency, string AmountInWords, string InvoiceGroup, PenaltyProjection Penalty,
     IReadOnlyList<InvoiceLineRecord> Lines);
@@ -39,15 +39,15 @@ public sealed record InvoiceGenerationResult(
 
 public sealed record InvoiceListFilter(
     Guid? CycleId, Guid? FlatId, string? InvoiceGroup, int? IssueMonth, int? IssueYear,
-    DateOnly FromDate, string? Status, int Page, int PageSize);
+    CivilDate FromDate, string? Status, int Page, int PageSize);
 
 public sealed record CreateChargeRule(
     string Name, string Category, string Basis, decimal Rate, decimal TaxRate,
-    DateOnly EffectiveFrom, DateOnly? EffectiveUntil, Guid? FlatId,
+    CivilDate EffectiveFrom, CivilDate? EffectiveUntil, Guid? FlatId,
     string InvoiceGroup, string Applicability, string QuantitySource);
 
 public sealed record CreateBillingCycle(
-    string Name, DateOnly StartDate, DateOnly EndDate, DateOnly DueDate);
+    string Name, CivilDate StartDate, CivilDate EndDate, CivilDate DueDate);
 
 public sealed class BillingValidationException(string message) : InvalidOperationException(message);
 

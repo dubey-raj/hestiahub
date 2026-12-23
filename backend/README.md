@@ -28,13 +28,53 @@ endpoints now use this foundation. Invoice and payment notifications are attempt
 commit and are best-effort: failures are logged and cannot roll back or change a committed
 financial response. Replayed submissions do not resend notifications.
 
-From this directory, build with `dotnet build SmartSociety.sln` and restore the local migration
-tool with `dotnet tool restore`. Provide the `ConnectionStrings__Society` environment variable
-through secure configuration before starting the API or invoking EF tooling. The API also
+## Build and publish hosts independently
+
+The backend has two API hosts:
+
+- `SmartSociety.Api` remains `net10.0` and is the existing IIS/container host.
+- `SmartSocietynet48.Api` is an additive `net48` IIS host.
+- `SmartSociety.Domain` and `SmartSociety.Application` are shared
+  `netstandard2.0` assemblies consumed by both dependency graphs.
+- `SmartSociety.Infrastructure` remains the EF Core 10 and migration owner;
+  `SmartSocietynet48.Infrastructure` contains only net48-specific adapters and
+  performs no schema migration.
+
+Prerequisites for the full solution build are the .NET 10 SDK plus the .NET
+Framework 4.8 targeting/reference support and ASP.NET build support on the
+machine producing the IIS artifact. The existing API can still be restored and
+published directly with only its current .NET 10 dependency set.
+
+From this directory:
+
+```powershell
+dotnet tool restore
+dotnet build SmartSociety.sln -c Release
+dotnet publish .\SmartSociety.Api\SmartSociety.Api.csproj `
+  -c Release -o ..\artifacts\SmartSociety.Api
+dotnet publish .\SmartSocietynet48.Api\SmartSocietynet48.Api.csproj `
+  -c Release /p:PublishProfile=Compatibility
+```
+
+The net48 `Compatibility` profile places its independent IIS output at
+`artifacts\SmartSocietynet48.Api`; the .NET 10 publish must remain separate.
+The 2026-12-24 Release build completed with zero warnings/errors, and both
+project-level publishes succeeded. The live manual host checks remain separate
+from those build results.
+
+Provide the `ConnectionStrings__Society` environment variable through secure
+configuration before starting either API or invoking EF tooling. The existing API also
 requires `Authentication__Issuer`, `Authentication__Audience`, a high-entropy
 `Authentication__SigningKey` of at least 32 UTF-8 bytes, and `AllowedOrigins__0` (an exact
 HTTPS origin without a trailing slash). Do not commit connection strings,
 signing keys, passwords, or other credentials.
+
+The net48 host uses the protected configuration named in
+[`docs/net48-api-deployment.md`](../docs/net48-api-deployment.md), including a
+separate `Authentication__AntiforgeryKey`. Follow
+[`docs/deployment-operations.md`](../docs/deployment-operations.md) for
+independent deployment and rollback; only `SmartSociety.Infrastructure` owns
+EF migrations.
 
 Gmail email delivery is optional per society and enabled only when that society has a
 `Notifications:Email:Societies:<society-id>:SenderEmail` entry and corresponding

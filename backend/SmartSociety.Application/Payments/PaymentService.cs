@@ -47,11 +47,11 @@ public sealed record FinancialAdjustmentPage(
     IReadOnlyList<FinancialAdjustmentRecord> Items, int Page, int PageSize, int Total);
 
 public sealed record CreatePayment(
-    Guid FlatId, decimal Amount, DateOnly PaymentDate, string Mode,
+    Guid FlatId, decimal Amount, CivilDate PaymentDate, string Mode,
     string PayerReference, string? ExternalReference);
 
 public sealed record CreateUpiPaymentReconciliation(
-    string RequestReference, string BankTransactionId, DateOnly StatementDate, decimal Amount);
+    string RequestReference, string BankTransactionId, CivilDate StatementDate, decimal Amount);
 
 public sealed record UpiPaymentReconciliationRecord(
     Guid PaymentId, Guid InvoiceId, string RequestReference, string BankTransactionId,

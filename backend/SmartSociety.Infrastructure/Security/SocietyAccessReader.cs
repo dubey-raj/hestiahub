@@ -1,11 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Security;
+using SmartSociety.Application.Societies;
 using SmartSociety.Domain.Societies;
 using SmartSociety.Infrastructure.Persistence;
 
 namespace SmartSociety.Infrastructure.Security;
 
-public sealed class SocietyAccessReader(SocietyDbContext db, TimeProvider timeProvider)
+public sealed class SocietyAccessReader(
+    SocietyDbContext db, SocietyWorkflows workflows)
     : ISocietyAccessReader, ISocietyPermissionReader
 {
     public async Task<SocietyPage> GetSocietiesAsync(
@@ -40,7 +42,6 @@ public sealed class SocietyAccessReader(SocietyDbContext db, TimeProvider timePr
     {
         ArgumentNullException.ThrowIfNull(request);
         request.Validate();
-        var today = TodayInIndia();
         var roles =
             from membership in db.SocietyMemberships.AsNoTracking()
             join assignment in db.SocietyRoleAssignments.AsNoTracking()
@@ -52,41 +53,36 @@ public sealed class SocietyAccessReader(SocietyDbContext db, TimeProvider timePr
                 membership.SocietyId == request.SocietyId &&
                 membership.Status == SocietyMembershipStatus.Active &&
                 assignment.Role != SocietyRoleNames.PlatformAdministrator &&
-                assignment.EffectiveFrom <= today &&
-                (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= today) &&
                 permission.Resource == request.Resource && permission.Action == request.Action
-            select assignment.Role;
+            select new SocietyRoleWindow(
+                membership.SocietyId,
+                assignment.Role,
+                assignment.EffectiveFrom,
+                assignment.EffectiveUntil);
 
-        return await roles.Distinct().ToListAsync(cancellationToken);
+        return workflows.ResolveEffectiveRoles(
+            await roles.ToListAsync(cancellationToken));
     }
 
     public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<string>>> GetEffectiveRolesAsync(
         string userId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        var today = TodayInIndia();
         var assignments =
             from membership in db.SocietyMemberships.AsNoTracking()
             join assignment in db.SocietyRoleAssignments.AsNoTracking()
                 on membership.Id equals assignment.MembershipId
             where membership.UserId == userId &&
                 membership.Status == SocietyMembershipStatus.Active &&
-                assignment.Role != SocietyRoleNames.PlatformAdministrator &&
-                assignment.EffectiveFrom <= today &&
-                (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= today)
-            select new { membership.SocietyId, assignment.Role };
+                assignment.Role != SocietyRoleNames.PlatformAdministrator
+            select new SocietyRoleWindow(
+                membership.SocietyId,
+                assignment.Role,
+                assignment.EffectiveFrom,
+                assignment.EffectiveUntil);
 
-        var effectiveAssignments = await assignments.ToListAsync(cancellationToken);
-        return effectiveAssignments
-            .GroupBy(item => item.SocietyId)
-            .ToDictionary(
-                group => group.Key,
-                group => (IReadOnlyList<string>)group.Select(item => item.Role)
-                    .Distinct(StringComparer.Ordinal)
-                    .Order(StringComparer.Ordinal)
-                    .ToArray());
+        return workflows.ResolveEffectiveRolesBySociety(
+            await assignments.ToListAsync(cancellationToken));
     }
 
-    private DateOnly TodayInIndia() =>
-        DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
 }

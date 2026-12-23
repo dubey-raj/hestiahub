@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using SmartSociety.Api.Auth;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Finance;
 using SmartSociety.Application.Notifications;
 using SmartSociety.Application.Security;
 using SmartSociety.Domain.Auditing;
@@ -18,7 +19,7 @@ namespace SmartSociety.Api.Billing;
 public static class InvoiceEndpoints
 {
     private const string InvoiceOperation = "InvoiceGenerate";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = Serialization.JsonOptions.Create();
 
     public static void MapInvoiceEndpoints(this WebApplication app)
     {
@@ -118,7 +119,8 @@ public static class InvoiceEndpoints
     private static async Task<IResult> GenerateInvoices(
         Guid societyId, GenerateInvoicesRequest request, HttpContext context,
         SocietyAuthorization authorization, IInvoiceService invoices,
-        IInvoiceNotifications notifications, SocietyDbContext db,
+        IInvoiceNotifications notifications, NotificationWorkflows notificationWorkflows,
+        SocietyDbContext db,
         FinancialTransaction transaction, ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -164,7 +166,7 @@ public static class InvoiceEndpoints
         }
         AccessAudit.MarkRecorded(context);
         var logger = loggerFactory.CreateLogger(nameof(InvoiceEndpoints));
-        if (result.Disposition == FinancialSubmissionDisposition.Committed &&
+        if (notificationWorkflows.ShouldDispatch(result) &&
             result.Outcome?.JsonBody is { } outcomeJson)
         {
             await DispatchInvoiceNotificationsAsync(
@@ -234,7 +236,7 @@ public static class InvoiceEndpoints
 
     private static async Task<IResult> ListInvoices(
         Guid societyId, Guid? cycleId, Guid? flatId, string? invoiceGroup,
-        int? issueMonth, int? issueYear, DateOnly? fromDate, string? status,
+        int? issueMonth, int? issueYear, CivilDate? fromDate, string? status,
         int? page, int? pageSize,
         HttpContext context, SocietyAuthorization authorization, ISocietyPermissionReader permissions,
         IInvoiceService invoices, CancellationToken cancellationToken)
@@ -253,7 +255,7 @@ public static class InvoiceEndpoints
                         cycleId is not null || flatId is not null ||
                         !string.IsNullOrWhiteSpace(invoiceGroup) ||
                         issueMonth is not null || issueYear is not null
-                            ? DateOnly.MinValue
+                            ? CivilDate.MinValue
                             : DefaultInvoiceFromDate()),
                     status, page ?? 1, pageSize ?? 20),
                 cancellationToken);
@@ -478,24 +480,24 @@ public static class InvoiceEndpoints
         context.User.FindFirstValue("sub") ??
         throw new InvalidOperationException("An authenticated actor is required.");
 
-    private static DateOnly DefaultInvoiceFromDate()
+    private static CivilDate DefaultInvoiceFromDate()
     {
-        var today = DateOnly.FromDateTime(
+        var today = CivilDate.FromDateTime(
             TimeProvider.System.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
-        return new DateOnly(today.Year, today.Month, 1).AddMonths(-2);
+        return new CivilDate(today.Year, today.Month, 1).AddMonths(-2);
     }
 }
 
 public sealed record CreateChargeRuleRequest(
     string Name, string Category, string Basis, JsonElement Rate, JsonElement TaxRate,
-    DateOnly EffectiveFrom, DateOnly? EffectiveUntil, Guid? FlatId,
+    CivilDate EffectiveFrom, CivilDate? EffectiveUntil, Guid? FlatId,
     string? InvoiceGroup = null, string? Applicability = null, string? QuantitySource = null);
 
 public sealed record CreateBillingCycleRequest(
-    string Name, DateOnly StartDate, DateOnly EndDate, DateOnly DueDate);
+    string Name, CivilDate StartDate, CivilDate EndDate, CivilDate DueDate);
 
 public sealed record GenerateInvoicesRequest(
     Guid CycleId, IReadOnlyList<Guid> FlatIds, string SubmissionIdentifier,
     string? InvoiceGroup = null);
     public sealed record UpsertPenaltyPolicyRequest(
-        decimal MonthlyAmount, decimal TaxRate, DateOnly EffectiveFrom, string SubmissionIdentifier);
+        decimal MonthlyAmount, decimal TaxRate, CivilDate EffectiveFrom, string SubmissionIdentifier);

@@ -3,6 +3,7 @@ using System.Net.Mail;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Notifications;
 using SmartSociety.Domain.Notifications;
 using SmartSociety.Infrastructure.Persistence;
@@ -10,7 +11,7 @@ using SmartSociety.Infrastructure.Persistence;
 namespace SmartSociety.Infrastructure.Notifications;
 
 public sealed class EmailSender(
-    SocietyDbContext db, IConfiguration configuration, TimeProvider timeProvider)
+    SocietyDbContext db, IConfiguration configuration, IClock clock)
     : IEmailNotificationSender
 {
     public async Task SendAsync(
@@ -119,7 +120,7 @@ public sealed class EmailSender(
             RecipientUserId = recipientUserId,
             EventType = eventType,
             Reason = reason,
-            OccurredAt = timeProvider.GetUtcNow()
+            OccurredAt = clock.UtcNow
         });
     }
 }

@@ -2,6 +2,7 @@ using System.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Auditing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Societies;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Societies;
@@ -11,15 +12,14 @@ using SmartSociety.Infrastructure.Security;
 namespace SmartSociety.Infrastructure.Societies;
 
 public sealed class SocietyService(
-    SocietyDbContext db, UserManager<IdentityUser> users, IAuditWriter audit, TimeProvider timeProvider)
+    SocietyDbContext db, UserManager<IdentityUser> users, SmartSociety.Application.Auditing.IAuditWriter audit,
+    IClock clock, SocietyWorkflows workflows)
     : ISocietyService
 {
     public async Task<SocietyCreated> RegisterAsync(
         string actorId, SocietyRegistration request, CancellationToken cancellationToken)
     {
-        ValidateText(request.Name, nameof(request.Name), 200);
-        ValidateText(request.Address, nameof(request.Address), 1000);
-        ValidateText(request.FinancialYearDefinition, nameof(request.FinancialYearDefinition), 100);
+        request = workflows.NormalizeAndValidateRegistration(request);
         var society = new Society
         {
             Id = Guid.NewGuid(),
@@ -45,8 +45,7 @@ public sealed class SocietyService(
         string actorId, string traceId, Guid societyId, string email, string password,
         CancellationToken cancellationToken)
     {
-        ValidateText(email, nameof(email), 256);
-        ArgumentException.ThrowIfNullOrWhiteSpace(password);
+        workflows.ValidateInitialAdministrator(email, password);
         await RequireSociety(societyId, cancellationToken);
         if (await db.SocietyRoleAssignments.AnyAsync(
                 assignment => assignment.Role == SocietyRoleNames.SocietyAdministrator &&
@@ -82,10 +81,13 @@ public sealed class SocietyService(
             Id = Guid.NewGuid(),
             MembershipId = membership.Id,
             Role = SocietyRoleNames.SocietyAdministrator,
-            EffectiveFrom = DateOnly.FromDateTime(
-                timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime)
+            EffectiveFrom = workflows.Today
         });
-        var defaults = DefaultSocietyPermissions(societyId).ToList();
+        var defaults = workflows.DefaultSocietyPermissions().Select(permission => new RolePermission
+        {
+            Id = Guid.NewGuid(), SocietyId = societyId, Role = permission.Role,
+            Resource = permission.Resource, Action = permission.Action
+        }).ToList();
         var existing = await db.RolePermissions.Where(item => item.SocietyId == societyId)
             .Select(item => new { item.Role, item.Resource, item.Action }).ToListAsync(cancellationToken);
         db.RolePermissions.AddRange(defaults.Where(candidate =>
@@ -104,17 +106,7 @@ public sealed class SocietyService(
         SocietyUserCreation request,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ValidateText(request.Email, nameof(request.Email), 256);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.Password);
-        if (!SocietyRoleNames.Assignable.Contains(request.Role))
-            throw new SocietyValidationException("The role cannot be assigned as a society role.");
-        if (request.EffectiveUntil is not null &&
-            request.EffectiveUntil < request.EffectiveFrom)
-        {
-            throw new SocietyValidationException(
-                "The role end date cannot precede its start date.");
-        }
+        request = workflows.ValidateUserCreation(request, actorId);
 
         await RequireSociety(societyId, cancellationToken);
         var email = request.Email.Trim();
@@ -212,8 +204,7 @@ public sealed class SocietyService(
         Guid societyId,
         CancellationToken cancellationToken)
     {
-        var today = DateOnly.FromDateTime(
-            timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
+        var today = workflows.Today;
         var allowed =
             from membership in db.SocietyMemberships.AsNoTracking()
             join assignment in db.SocietyRoleAssignments.AsNoTracking()
@@ -247,7 +238,7 @@ public sealed class SocietyService(
     public async Task<NamedRecord> CreateBuildingAsync(
         string actorId, string traceId, Guid societyId, string name, CancellationToken cancellationToken)
     {
-        ValidateText(name, nameof(name), 200);
+        workflows.ValidateText(name, nameof(name), 200);
         await RequireSociety(societyId, cancellationToken);
         var item = new Building { Id = Guid.NewGuid(), SocietyId = societyId, Name = name.Trim() };
         db.Buildings.Add(item);
@@ -268,7 +259,7 @@ public sealed class SocietyService(
         string actorId, string traceId, Guid societyId, Guid buildingId, string name,
         CancellationToken cancellationToken)
     {
-        ValidateText(name, nameof(name), 200);
+        workflows.ValidateText(name, nameof(name), 200);
         if (!await db.Buildings.AnyAsync(item =>
                 item.Id == buildingId && item.SocietyId == societyId, cancellationToken))
             throw new SocietyValidationException("The building does not belong to this society.");
@@ -294,7 +285,7 @@ public sealed class SocietyService(
         string actorId, string traceId, Guid societyId, Guid wingId, string name,
         CancellationToken cancellationToken)
     {
-        ValidateText(name, nameof(name), 200);
+        workflows.ValidateText(name, nameof(name), 200);
         if (!await db.Wings.AnyAsync(item =>
                 item.Id == wingId && item.SocietyId == societyId, cancellationToken))
             throw new SocietyValidationException("The wing does not belong to this society.");
@@ -323,24 +314,17 @@ public sealed class SocietyService(
         decimal area, int parkingCount, bool usesSharedParking, string occupancyStatus,
         CancellationToken cancellationToken)
     {
-        ValidateText(identifier, nameof(identifier), 100);
-        ValidateText(type, nameof(type), 100);
-        if (area <= 0)
-            throw new SocietyValidationException("Flat area must be greater than zero.");
-        if (parkingCount < 0)
-            throw new SocietyValidationException("Parking allocation cannot be negative.");
-        if (!Enum.TryParse<FlatOccupancyStatus>(occupancyStatus, true, out var status) ||
-            !Enum.IsDefined(status))
-            throw new SocietyValidationException("The occupancy status is invalid.");
+        var input = workflows.ValidateFlat(
+            identifier, type, area, parkingCount, usesSharedParking, occupancyStatus);
         if (!await db.Floors.AnyAsync(item =>
                 item.Id == floorId && item.SocietyId == societyId, cancellationToken))
             throw new SocietyValidationException("The floor does not belong to this society.");
         var item = new Flat
         {
             Id = Guid.NewGuid(), SocietyId = societyId, FloorId = floorId,
-            Identifier = identifier.Trim(), Type = type.Trim(), Area = decimal.Round(area, 2),
-            ParkingCount = usesSharedParking ? Math.Max(1, parkingCount) : 0,
-            UsesSharedParking = usesSharedParking, OccupancyStatus = status
+            Identifier = input.Identifier, Type = input.Type, Area = input.Area,
+            ParkingCount = input.ParkingCount, UsesSharedParking = input.UsesSharedParking,
+            OccupancyStatus = input.OccupancyStatus
         };
         db.Flats.Add(item);
         await StageAndSave(actorId, traceId, "Create", "Flat", item.Id, AuditOutcome.Succeeded,
@@ -367,15 +351,8 @@ public sealed class SocietyService(
         string identifier, string type, decimal area, int parkingCount, bool usesSharedParking,
         string occupancyStatus, CancellationToken cancellationToken)
     {
-        ValidateText(identifier, nameof(identifier), 100);
-        ValidateText(type, nameof(type), 100);
-        if (area <= 0)
-            throw new SocietyValidationException("Flat area must be greater than zero.");
-        if (parkingCount < 0)
-            throw new SocietyValidationException("Parking allocation cannot be negative.");
-        if (!Enum.TryParse<FlatOccupancyStatus>(occupancyStatus, true, out var status) ||
-            !Enum.IsDefined(status))
-            throw new SocietyValidationException("The occupancy status is invalid.");
+        var input = workflows.ValidateFlat(
+            identifier, type, area, parkingCount, usesSharedParking, occupancyStatus);
         if (!await db.Floors.AnyAsync(item =>
                 item.Id == floorId && item.SocietyId == societyId, cancellationToken))
             throw new SocietyValidationException("The floor does not belong to this society.");
@@ -385,12 +362,12 @@ public sealed class SocietyService(
         if (item is null)
             return null;
         item.FloorId = floorId;
-        item.Identifier = identifier.Trim();
-        item.Type = type.Trim();
-        item.Area = decimal.Round(area, 2);
-        item.ParkingCount = usesSharedParking ? Math.Max(1, parkingCount) : 0;
-        item.UsesSharedParking = usesSharedParking;
-        item.OccupancyStatus = status;
+        item.Identifier = input.Identifier;
+        item.Type = input.Type;
+        item.Area = input.Area;
+        item.ParkingCount = input.ParkingCount;
+        item.UsesSharedParking = input.UsesSharedParking;
+        item.OccupancyStatus = input.OccupancyStatus;
         await StageAndSave(actorId, traceId, "Update", "Flat", item.Id, AuditOutcome.Succeeded,
             cancellationToken, societyId);
         return new FlatRecord(
@@ -413,15 +390,10 @@ public sealed class SocietyService(
 
     public async Task<MembershipRecord> AssignMembershipAsync(
         string actorId, string traceId, Guid societyId, string userId, string role,
-        DateOnly effectiveFrom, DateOnly? effectiveUntil, CancellationToken cancellationToken)
+        CivilDate effectiveFrom, CivilDate? effectiveUntil, CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        if (!SocietyRoleNames.Assignable.Contains(role))
-            throw new SocietyValidationException("The role cannot be assigned as a society role.");
-        if (userId == actorId)
-            throw new SocietyValidationException("A user cannot assign or change their own society role.");
-        if (effectiveUntil is not null && effectiveUntil < effectiveFrom)
-            throw new SocietyValidationException("The role end date cannot precede its start date.");
+        workflows.ValidateMembershipAssignment(
+            actorId, userId, role, effectiveFrom, effectiveUntil);
         if (await users.FindByIdAsync(userId) is null)
             throw new SocietyValidationException("The user account does not exist.");
 
@@ -470,20 +442,7 @@ public sealed class SocietyService(
         string actorId, string traceId, Guid societyId,
         IReadOnlyList<PermissionRecord> permissions, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(permissions);
-        var unique = permissions
-            .Select(item =>
-            {
-                if (!SocietyRoleNames.Assignable.Contains(item.Role))
-                    throw new SocietyValidationException("The permission role is invalid.");
-                ValidateText(item.Resource, nameof(item.Resource), 100);
-                ValidateText(item.Action, nameof(item.Action), 50);
-                return new PermissionRecord(item.Role, item.Resource.Trim(), item.Action.Trim());
-            })
-            .Distinct()
-            .ToList();
-
-        var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
+        var today = workflows.Today;
         var actorGrants = await (
             from membership in db.SocietyMemberships
             join assignment in db.SocietyRoleAssignments on membership.Id equals assignment.MembershipId
@@ -493,12 +452,9 @@ public sealed class SocietyService(
                 membership.Status == SocietyMembershipStatus.Active &&
                 assignment.EffectiveFrom <= today &&
                 (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= today)
-            select new { permission.Resource, permission.Action }).ToListAsync(cancellationToken);
-        var denied = unique.FirstOrDefault(item =>
-            !actorGrants.Any(grant => grant.Resource == item.Resource && grant.Action == item.Action));
-        if (denied is not null)
-            throw new SocietyValidationException(
-                "A society administrator cannot grant a permission they do not hold.");
+            select new PermissionRecord(
+                assignment.Role, permission.Resource, permission.Action))
+            .ToListAsync(cancellationToken);
 
         var existing = await db.RolePermissions.Where(item => item.SocietyId == societyId).ToListAsync(cancellationToken);
         var actorRoles = await (
@@ -509,15 +465,16 @@ public sealed class SocietyService(
                 assignment.EffectiveFrom <= today &&
                 (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= today)
             select assignment.Role).Distinct().ToListAsync(cancellationToken);
-        var expandedOwnRole = unique.FirstOrDefault(candidate =>
-            actorRoles.Contains(candidate.Role) && !existing.Any(current =>
-                current.Role == candidate.Role && current.Resource == candidate.Resource &&
-                current.Action == candidate.Action));
-        if (expandedOwnRole is not null)
-            throw new SocietyValidationException("A user cannot expand a role they hold.");
+        var normalized = workflows.NormalizePermissions(
+            actorId,
+            permissions,
+            actorGrants,
+            existing.Select(item =>
+                new PermissionRecord(item.Role, item.Resource, item.Action)).ToList(),
+            actorRoles);
 
         db.RolePermissions.RemoveRange(existing);
-        db.RolePermissions.AddRange(unique.Select(item => new RolePermission
+        db.RolePermissions.AddRange(normalized.Select(item => new RolePermission
         {
             Id = Guid.NewGuid(), SocietyId = societyId, Role = item.Role,
             Resource = item.Resource, Action = item.Action
@@ -526,97 +483,18 @@ public sealed class SocietyService(
             AuditOutcome.Succeeded, cancellationToken, societyId);
     }
 
-    private static void ValidateText(string value, string name, int maxLength)
-    {
-        if (string.IsNullOrWhiteSpace(value) || value.Trim().Length > maxLength)
-            throw new SocietyValidationException($"{name} is required and cannot exceed {maxLength} characters.");
-    }
-
-    private static IEnumerable<RolePermission> DefaultSocietyPermissions(Guid societyId)
-    {
-        var administratorActions = new (string Resource, string[] Actions)[]
-        {
-            ("SocietyProfile", ["Read", "Update"]),
-            ("Building", ["Read", "Create"]),
-            ("Wing", ["Read", "Create"]),
-            ("Floor", ["Read", "Create"]),
-            ("Flat", ["Read", "Create", "Update"]),
-            ("SocietyMembership", ["Read", "Create"]),
-            ("RolePermission", ["Read", "Update"])
-            ,
-            ("Resident", ["Read", "Create", "Update"]),
-            ("FamilyMember", ["Read", "Create"]),
-            ("Ownership", ["Read", "Create"]),
-            ("Occupancy", ["Read", "Create"]),
-            ("DirectoryVisibility", ["Read", "Update"]),
-            ("Document", ["Read", "Create"]),
-            ("ChargeRule", ["Read", "Create"]),
-            ("BillingCycle", ["Read", "Create"]),
-            ("Invoice", ["Read", "Create"]),
-            ("Payment", ["Read"]),
-            ("FlatBalance", ["Read"]),
-            ("FinancialAdjustment", ["Read"]),
-            ("Notification", ["Read"]),
-            ("NotificationDeliveryFailure", ["Read"]),
-            ("Dashboard", ["Read"]),
-            ("Report", ["Read"])
-        };
-        var grants = new List<(string Role, string Resource, string Action)>();
-        grants.AddRange(administratorActions.SelectMany(pair =>
-            pair.Actions.Select(action => (SocietyRoleNames.SocietyAdministrator, pair.Resource, action))));
-        grants.AddRange(new[]
-        {
-            (SocietyRoleNames.Treasurer, "Flat", "Read"),
-            (SocietyRoleNames.Treasurer, "ChargeRule", "Read"),
-            (SocietyRoleNames.Treasurer, "ChargeRule", "Create"),
-            (SocietyRoleNames.Treasurer, "BillingCycle", "Read"),
-            (SocietyRoleNames.Treasurer, "BillingCycle", "Create"),
-            (SocietyRoleNames.Treasurer, "Invoice", "Read"),
-            (SocietyRoleNames.Treasurer, "Invoice", "Create"),
-            (SocietyRoleNames.Treasurer, "Payment", "Read"),
-            (SocietyRoleNames.Treasurer, "Payment", "Create"),
-            (SocietyRoleNames.Treasurer, "FlatBalance", "Read"),
-            (SocietyRoleNames.Treasurer, "FinancialAdjustment", "Read"),
-            (SocietyRoleNames.Treasurer, "FinancialAdjustment", "Create"),
-            (SocietyRoleNames.Treasurer, "Notification", "Read"),
-            (SocietyRoleNames.Treasurer, "Dashboard", "Read"),
-            (SocietyRoleNames.Treasurer, "Report", "Read"),
-            (SocietyRoleNames.FlatOwner, "Invoice", "Read"),
-            (SocietyRoleNames.FlatOwner, "Payment", "Read"),
-            (SocietyRoleNames.FlatOwner, "FlatBalance", "Read"),
-            (SocietyRoleNames.FlatOwner, "MyFlat", "Read"),
-            (SocietyRoleNames.FlatOwner, "Notification", "Read"),
-            (SocietyRoleNames.FlatOwner, "Dashboard", "Read"),
-            (SocietyRoleNames.Tenant, "Notification", "Read"),
-            (SocietyRoleNames.CommitteeMember, "Notification", "Read"),
-            (SocietyRoleNames.MaintenanceStaff, "Notification", "Read")
-        });
-        return grants.Select(grant => new RolePermission
-        {
-            Id = Guid.NewGuid(),
-            SocietyId = societyId,
-            Role = grant.Role,
-            Resource = grant.Resource,
-            Action = grant.Action
-        });
-    }
-
     private async Task RequireSociety(Guid societyId, CancellationToken cancellationToken)
     {
         if (!await db.Societies.AnyAsync(item => item.Id == societyId, cancellationToken))
             throw new SocietyValidationException("The society does not exist.");
     }
 
-    private static async Task<SocietyPage<T>> PageAsync<T>(
+    private async Task<SocietyPage<T>> PageAsync<T>(
         IQueryable<T> query, int page, int pageSize, CancellationToken cancellationToken)
     {
-        if (page < 1 || pageSize is < 1 or > 100)
-            throw new SocietyValidationException("Invalid pagination.");
-        var offset = ((long)page - 1) * pageSize;
-        if (offset > int.MaxValue)
-            throw new SocietyValidationException("The requested page is too large.");
+        var offset = workflows.CheckedOffset(page, pageSize);
         var total = await query.CountAsync(cancellationToken);
-        var items = await query.Skip((int)offset).Take(pageSize).ToListAsync(cancellationToken);
+        var items = await query.Skip(offset).Take(pageSize).ToListAsync(cancellationToken);
         return new SocietyPage<T>(items, page, pageSize, total);
     }
 
@@ -627,9 +505,10 @@ public sealed class SocietyService(
         audit.Stage(new AuditEvent
         {
             Id = Guid.NewGuid(), ActorId = actorId, SocietyId = societyId, Action = action,
-            ResourceType = resourceType, ResourceId = resourceId, OccurredAt = timeProvider.GetUtcNow(),
+            ResourceType = resourceType, ResourceId = resourceId, OccurredAt = clock.UtcNow,
             Outcome = outcome, TraceId = traceId
         });
         await db.SaveChangesAsync(cancellationToken);
     }
 }
+

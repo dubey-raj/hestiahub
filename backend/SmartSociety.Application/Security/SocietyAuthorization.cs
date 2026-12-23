@@ -9,9 +9,18 @@ public sealed record SocietyAuthorizationRequest(
 {
     public void Validate()
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(UserId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(Resource);
-        ArgumentException.ThrowIfNullOrWhiteSpace(Action);
+        if (string.IsNullOrWhiteSpace(UserId))
+        {
+            throw new ArgumentException("A user identifier is required.", nameof(UserId));
+        }
+        if (string.IsNullOrWhiteSpace(Resource))
+        {
+            throw new ArgumentException("A resource is required.", nameof(Resource));
+        }
+        if (string.IsNullOrWhiteSpace(Action))
+        {
+            throw new ArgumentException("An action is required.", nameof(Action));
+        }
         if (SocietyId == Guid.Empty || ResourceId == Guid.Empty)
         {
             throw new ArgumentException("Society and resource identifiers are required.");
@@ -34,21 +43,32 @@ public interface ISocietyResourcePolicy
         SocietyAuthorizationRequest request, string role, CancellationToken cancellationToken);
 }
 
-public sealed class SocietyAuthorization(
-    ISocietyPermissionReader permissions,
-    IEnumerable<ISocietyResourcePolicy> resourcePolicies)
+public sealed class SocietyAuthorization
 {
+    private readonly ISocietyPermissionReader _permissions;
+    private readonly IEnumerable<ISocietyResourcePolicy> _resourcePolicies;
+
+    public SocietyAuthorization(
+        ISocietyPermissionReader permissions,
+        IEnumerable<ISocietyResourcePolicy> resourcePolicies)
+    {
+        _permissions = permissions ?? throw new ArgumentNullException(nameof(permissions));
+        _resourcePolicies = resourcePolicies ?? throw new ArgumentNullException(nameof(resourcePolicies));
+    }
+
     public async Task<bool> IsAllowedAsync(
         SocietyAuthorizationRequest request, CancellationToken cancellationToken)
     {
-        // The caller must take UserId from the authenticated principal, not the request body.
-        ArgumentNullException.ThrowIfNull(request);
+        if (request is null)
+        {
+            throw new ArgumentNullException(nameof(request));
+        }
         request.Validate();
 
-        var roles = await permissions.GetGrantedRolesAsync(request, cancellationToken);
+        var roles = await _permissions.GetGrantedRolesAsync(request, cancellationToken);
         foreach (var role in roles)
         {
-            foreach (var policy in resourcePolicies)
+            foreach (var policy in _resourcePolicies)
             {
                 if (policy.Supports(request.Resource) &&
                     await policy.IsAllowedAsync(request, role, cancellationToken))

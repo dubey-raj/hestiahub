@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Reports;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Domain.Payments;
 using SmartSociety.Domain.Residents;
@@ -11,19 +12,21 @@ using SmartSociety.Infrastructure.Persistence;
 namespace SmartSociety.Infrastructure.Reports;
 
 public sealed class DashboardService(
-    SocietyDbContext db, IPenaltyCalculator penalties, TimeProvider timeProvider) : IDashboardService
+    SocietyDbContext db, IPenaltyCalculator penalties, IClock clock,
+    ReportWorkflows workflows) : IDashboardService
 {
     public async Task<DashboardProjection> GetAsync(
         string userId, IReadOnlyList<string> roles, Guid societyId,
         CancellationToken cancellationToken)
     {
-        if (roles.Contains(SocietyRoleNames.SocietyAdministrator))
-            return await AdministratorAsync(societyId, cancellationToken);
-        if (roles.Contains(SocietyRoleNames.Treasurer))
-            return await TreasurerAsync(societyId, cancellationToken);
-        if (roles.Contains(SocietyRoleNames.FlatOwner))
-            return await OwnerAsync(userId, societyId, cancellationToken);
-        throw new InvalidOperationException("No dashboard is available for the current role.");
+        return workflows.ResolveDashboardRole(roles) switch
+        {
+            SocietyRoleNames.SocietyAdministrator =>
+                await AdministratorAsync(societyId, cancellationToken),
+            SocietyRoleNames.Treasurer =>
+                await TreasurerAsync(societyId, cancellationToken),
+            _ => await OwnerAsync(userId, societyId, cancellationToken)
+        };
     }
 
     private async Task<DashboardProjection> AdministratorAsync(
@@ -47,14 +50,14 @@ public sealed class DashboardService(
                 Card("vacantFlats", "Vacant flats",
                     flats.Count(item => item.OccupancyStatus == FlatOccupancyStatus.Vacant), "number"),
                 Card("residentCount", "Residents", residentCount, "number"),
-                Card("billedAmount", "Billed amount", Money(invoices.Sum(item => item.Billed)), "currency"),
-                Card("collectedAmount", "Collected amount", Money(collected), "currency"),
+                Card("billedAmount", "Billed amount", workflows.Money(invoices.Sum(item => item.Billed)), "currency"),
+                Card("collectedAmount", "Collected amount", workflows.Money(collected), "currency"),
                 Card("originalOutstanding", "Original outstanding",
-                    Money(invoices.Sum(item => item.OriginalOutstanding)), "currency"),
+                    workflows.Money(invoices.Sum(item => item.OriginalOutstanding)), "currency"),
                 Card("penaltyDue", "Runtime penalty due",
-                    Money(invoices.Sum(item => item.PenaltyDue)), "currency"),
+                    workflows.Money(invoices.Sum(item => item.PenaltyDue)), "currency"),
                 Card("outstandingDues", "Total payable",
-                    Money(invoices.Sum(item => item.Outstanding)), "currency")
+                    workflows.Money(invoices.Sum(item => item.Outstanding)), "currency")
             ],
             Financials: financials);
     }
@@ -106,7 +109,7 @@ public sealed class DashboardService(
                     ["buildingName"] = location.BuildingName,
                     ["wingName"] = location.WingName,
                     ["flatIdentifier"] = item.FlatIdentifier,
-                    ["outstanding"] = Money(item.Outstanding),
+                    ["outstanding"] = workflows.Money(item.Outstanding),
                     ["lastPaidMonthYear"] = lastPaid == default
                         ? "Never"
                         : lastPaid.ToString("MMMM yyyy", CultureInfo.InvariantCulture),
@@ -123,14 +126,14 @@ public sealed class DashboardService(
         return new DashboardProjection(
             SocietyRoleNames.Treasurer,
             [
-                Card("billedAmount", "Billed amount", Money(invoices.Sum(item => item.Billed)), "currency"),
-                Card("collectedAmount", "Collected amount", Money(collected), "currency"),
+                Card("billedAmount", "Billed amount", workflows.Money(invoices.Sum(item => item.Billed)), "currency"),
+                Card("collectedAmount", "Collected amount", workflows.Money(collected), "currency"),
                 Card("originalOutstanding", "Original outstanding",
-                    Money(invoices.Sum(item => item.OriginalOutstanding)), "currency"),
+                    workflows.Money(invoices.Sum(item => item.OriginalOutstanding)), "currency"),
                 Card("penaltyDue", "Runtime penalty due",
-                    Money(invoices.Sum(item => item.PenaltyDue)), "currency"),
+                    workflows.Money(invoices.Sum(item => item.PenaltyDue)), "currency"),
                 Card("outstandingDues", "Total payable",
-                    Money(invoices.Sum(item => item.Outstanding)), "currency"),
+                    workflows.Money(invoices.Sum(item => item.Outstanding)), "currency"),
                 Card("defaulterFlats", "Defaulter flats", allDefaulters.Count, "number")
             ],
             defaulters,
@@ -144,42 +147,56 @@ public sealed class DashboardService(
             .Where(item => item.Id == societyId)
             .Select(item => item.FinancialYearDefinition)
             .SingleAsync(cancellationToken);
-        var financialYearStartMonth = GetFinancialYearStartMonth(financialYearDefinition);
-        var currentFinancialYear = FinancialYearStartYear(IndiaToday(), financialYearStartMonth);
+        int financialYearStartMonth;
+        try
+        {
+            financialYearStartMonth =
+                workflows.FinancialYearStartMonth(financialYearDefinition);
+        }
+        catch (ReportValidationException exception)
+        {
+            throw new InvalidOperationException(exception.Message, exception);
+        }
+        var currentFinancialYear = workflows.FinancialYearStartYear(
+            IndiaToday(), financialYearStartMonth);
         var firstFinancialYear = currentFinancialYear - 4;
-        var startDate = new DateOnly(firstFinancialYear, financialYearStartMonth, 1);
-        var endExclusive = new DateOnly(currentFinancialYear + 1, financialYearStartMonth, 1);
+        var startDate = new CivilDate(firstFinancialYear, financialYearStartMonth, 1);
+        var endExclusive = new CivilDate(currentFinancialYear + 1, financialYearStartMonth, 1);
 
-        var invoiceTotals = await db.Invoices.AsNoTracking()
+        var invoiceDates = await db.Invoices.AsNoTracking()
             .Where(item => item.SocietyId == societyId &&
                 item.Status != InvoiceStatus.Cancelled &&
                 item.DueDate >= startDate && item.DueDate < endExclusive)
+            .Select(item => new { item.DueDate, item.Total })
+            .ToListAsync(cancellationToken);
+        var invoiceTotals = invoiceDates
             .GroupBy(item => new { item.DueDate.Year, item.DueDate.Month })
             .Select(group => new
             {
                 group.Key.Year,
                 group.Key.Month,
                 Amount = group.Sum(item => item.Total)
-            })
-            .ToListAsync(cancellationToken);
+            });
         var invoicesByMonth = invoiceTotals.ToDictionary(
-            item => new DateOnly(item.Year, item.Month, 1), item => item.Amount);
+            item => new CivilDate(item.Year, item.Month, 1), item => item.Amount);
 
-        var paymentTotals = await db.Payments.AsNoTracking()
+        var paymentDates = await db.Payments.AsNoTracking()
             .Where(item => item.SocietyId == societyId && item.Status == PaymentStatus.Recorded &&
                 item.PaymentDate >= startDate && item.PaymentDate < endExclusive)
+            .Select(item => new { item.PaymentDate, item.Amount })
+            .ToListAsync(cancellationToken);
+        var paymentTotals = paymentDates
             .GroupBy(item => new { item.PaymentDate.Year, item.PaymentDate.Month })
             .Select(group => new
             {
                 group.Key.Year,
                 group.Key.Month,
                 Amount = group.Sum(item => item.Amount)
-            })
-            .ToListAsync(cancellationToken);
+            });
         var paymentsByMonth = paymentTotals.ToDictionary(
-            item => new DateOnly(item.Year, item.Month, 1), item => item.Amount);
+            item => new CivilDate(item.Year, item.Month, 1), item => item.Amount);
 
-        var penaltyTotals = await (
+        var penaltyDates = await (
             from settlement in db.PenaltySettlements.AsNoTracking()
             join payment in db.Payments.AsNoTracking()
                 on new { settlement.PaymentId, settlement.SocietyId }
@@ -187,19 +204,21 @@ public sealed class DashboardService(
             where settlement.SocietyId == societyId && settlement.ReversedAt == null &&
                 payment.Status == PaymentStatus.Recorded &&
                 settlement.SettlementDate >= startDate && settlement.SettlementDate < endExclusive
-            group settlement by new
-            {
-                settlement.SettlementDate.Year,
-                settlement.SettlementDate.Month
-            } into penaltyGroup
             select new
+            {
+                settlement.SettlementDate,
+                Amount = settlement.Amount + settlement.TaxAmount
+            }).ToListAsync(cancellationToken);
+        var penaltyTotals = penaltyDates
+            .GroupBy(item => new { item.SettlementDate.Year, item.SettlementDate.Month })
+            .Select(penaltyGroup => new
             {
                 penaltyGroup.Key.Year,
                 penaltyGroup.Key.Month,
-                Amount = penaltyGroup.Sum(item => item.Amount + item.TaxAmount)
-            }).ToListAsync(cancellationToken);
+                Amount = penaltyGroup.Sum(item => item.Amount)
+            });
         var penaltiesByMonth = penaltyTotals.ToDictionary(
-            item => new DateOnly(item.Year, item.Month, 1), item => item.Amount);
+            item => new CivilDate(item.Year, item.Month, 1), item => item.Amount);
 
         var availableFinancialYears = Enumerable.Range(firstFinancialYear, 5).ToList();
         var monthlyFinancials = new List<DashboardMonth>(availableFinancialYears.Count * 12);
@@ -207,7 +226,7 @@ public sealed class DashboardService(
 
         foreach (var year in availableFinancialYears)
         {
-            var financialYearStart = new DateOnly(year, financialYearStartMonth, 1);
+            var financialYearStart = new CivilDate(year, financialYearStartMonth, 1);
             decimal invoicesGenerated = 0;
             decimal paymentsReceived = 0;
             decimal penaltyReceived = 0;
@@ -232,28 +251,6 @@ public sealed class DashboardService(
             financialYearStartMonth, currentFinancialYear, availableFinancialYears,
             monthlyFinancials, yearlyFinancials);
     }
-
-    private static int GetFinancialYearStartMonth(string definition)
-    {
-        var dateTimeFormat = CultureInfo.InvariantCulture.DateTimeFormat;
-        var tokens = definition.Split(
-            ['-', '/', ' ', '–', '—', ':', ','],
-            StringSplitOptions.RemoveEmptyEntries);
-        foreach (var token in tokens)
-        {
-            for (var month = 1; month <= 12; month++)
-            {
-                if (token.Equals(dateTimeFormat.GetMonthName(month), StringComparison.OrdinalIgnoreCase) ||
-                    token.Equals(dateTimeFormat.GetAbbreviatedMonthName(month), StringComparison.OrdinalIgnoreCase))
-                    return month;
-            }
-        }
-        throw new InvalidOperationException(
-            $"The society financial year definition '{definition}' must include a valid start month.");
-    }
-
-    private static int FinancialYearStartYear(DateOnly date, int startMonth) =>
-        date.Month >= startMonth ? date.Year : date.Year - 1;
 
     private async Task<DashboardProjection> OwnerAsync(
         string userId, Guid societyId, CancellationToken cancellationToken)
@@ -291,7 +288,7 @@ public sealed class DashboardService(
             ["paymentId"] = payment.Id.ToString("D"),
             ["flatIdentifier"] = flatNames.GetValueOrDefault(payment.FlatId, ""),
             ["paymentDate"] = payment.PaymentDate.ToString("yyyy-MM-dd"),
-            ["amount"] = Money(payment.Amount),
+            ["amount"] = workflows.Money(payment.Amount),
             ["status"] = payment.Status.ToString()
         }).ToList();
         var paid = payments.Where(item => item.Status == PaymentStatus.Recorded)
@@ -301,12 +298,12 @@ public sealed class DashboardService(
             [
                 Card("ownedFlats", "Linked flats", flatIds.Count, "number"),
                 Card("originalOutstanding", "Original outstanding",
-                    Money(invoices.Sum(item => item.OriginalOutstanding)), "currency"),
+                    workflows.Money(invoices.Sum(item => item.OriginalOutstanding)), "currency"),
                 Card("penaltyDue", "Runtime penalty due",
-                    Money(invoices.Sum(item => item.PenaltyDue)), "currency"),
+                    workflows.Money(invoices.Sum(item => item.PenaltyDue)), "currency"),
                 Card("outstandingDues", "Total payable",
-                    Money(invoices.Sum(item => item.Outstanding)), "currency"),
-                Card("recentPayments", "Recent payment amount", Money(paid), "currency")
+                    workflows.Money(invoices.Sum(item => item.Outstanding)), "currency"),
+                Card("recentPayments", "Recent payment amount", workflows.Money(paid), "currency")
             ],
             rows);
     }
@@ -348,8 +345,7 @@ public sealed class DashboardService(
         return result;
     }
 
-    private DateOnly IndiaToday() =>
-        DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
+    private CivilDate IndiaToday() => clock.IndiaToday();
 
     private static DashboardCard Card(string key, string label, int value, string kind) =>
         new(key, label, value.ToString(CultureInfo.InvariantCulture), kind);
@@ -357,10 +353,8 @@ public sealed class DashboardService(
     private static DashboardCard Card(string key, string label, string value, string kind) =>
         new(key, label, value, kind);
 
-    private static string Money(decimal amount) =>
-        amount.ToString("0.00", CultureInfo.InvariantCulture);
-
     private sealed record InvoiceLedger(
-        Guid FlatId, string FlatIdentifier, DateOnly IssueDate, DateOnly DueDate,
+        Guid FlatId, string FlatIdentifier, CivilDate IssueDate, CivilDate DueDate,
         decimal Billed, decimal OriginalOutstanding, decimal PenaltyDue, decimal Outstanding);
 }
+

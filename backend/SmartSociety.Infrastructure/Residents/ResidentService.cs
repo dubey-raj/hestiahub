@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Auditing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Residents;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Residents;
@@ -10,17 +11,15 @@ using SmartSociety.Infrastructure.Persistence;
 namespace SmartSociety.Infrastructure.Residents;
 
 public sealed class ResidentService(
-    SocietyDbContext db, UserManager<IdentityUser> users, IAuditWriter audit, TimeProvider timeProvider)
+    SocietyDbContext db, UserManager<IdentityUser> users, SmartSociety.Application.Auditing.IAuditWriter audit,
+    IClock clock, ResidentWorkflows workflows)
     : IResidentService
 {
-    private static readonly HashSet<string> DirectoryFields =
-        ["FullName", "Email", "Phone"];
-
     public async Task<ResidentPage<ResidentSummary>> ListAsync(
         string actorId, Guid societyId, IReadOnlyList<string> roles, int page, int pageSize,
         CancellationToken cancellationToken)
     {
-        ValidatePage(page, pageSize);
+        workflows.ValidatePage(page, pageSize);
         var admin = roles.Contains(SocietyRoleNames.SocietyAdministrator);
         var query = db.Residents.AsNoTracking()
             .Where(item => item.SocietyId == societyId &&
@@ -32,7 +31,8 @@ public sealed class ResidentService(
         var fields = await VisibleFieldsAsync(societyId, roles, cancellationToken);
         return new ResidentPage<ResidentSummary>(
             records.Where(item => own.Contains(item.Id) || fields.Contains("FullName"))
-                .Select(item => Project(item, own.Contains(item.Id), fields)).ToList(),
+                .Select(item => workflows.Project(
+                    item, own.Contains(item.Id), fields)).ToList(),
             page, pageSize, total);
     }
 
@@ -49,7 +49,9 @@ public sealed class ResidentService(
             return null;
         var own = item.UserId == actorId;
         var fields = await VisibleFieldsAsync(societyId, roles, cancellationToken);
-        return own || fields.Contains("FullName") ? Project(item, own, fields) : null;
+        return own || fields.Contains("FullName")
+            ? workflows.Project(item, own, fields)
+            : null;
     }
 
     public async Task<ResidentSummary> CreateAsync(
@@ -57,19 +59,22 @@ public sealed class ResidentService(
         string? phone, string? emergencyContact, string? userId, ResidentStatus? status,
         CancellationToken cancellationToken)
     {
-        ValidateProfile(fullName, email, phone, emergencyContact);
-        ValidateStatus(status);
+        workflows.ValidateProfile(fullName, email, phone, emergencyContact);
+        workflows.ValidateStatus(status);
         if (userId is not null && await users.FindByIdAsync(userId) is null)
             throw new ResidentValidationException("The linked user account does not exist.");
         var resident = new Resident
         {
             Id = Guid.NewGuid(), SocietyId = societyId, UserId = userId,
-            FullName = fullName.Trim(), Email = Normalize(email), Phone = Normalize(phone),
-            EmergencyContact = Normalize(emergencyContact), Status = status ?? ResidentStatus.Active
+            FullName = fullName.Trim(), Email = workflows.Normalize(email),
+            Phone = workflows.Normalize(phone),
+            EmergencyContact = workflows.Normalize(emergencyContact),
+            Status = status ?? ResidentStatus.Active
         };
         db.Residents.Add(resident);
         await AuditAndSave(actorId, traceId, societyId, "Create", "Resident", resident.Id, cancellationToken);
-        return Project(resident, true, DirectoryFields);
+        return workflows.Project(
+            resident, true, ResidentWorkflows.DirectoryFields);
     }
 
     public async Task<ResidentSummary?> UpdateAsync(
@@ -77,8 +82,8 @@ public sealed class ResidentService(
         string? email, string? phone, string? emergencyContact, string? userId, ResidentStatus? status,
         CancellationToken cancellationToken)
     {
-        ValidateProfile(fullName, email, phone, emergencyContact);
-        ValidateStatus(status);
+        workflows.ValidateProfile(fullName, email, phone, emergencyContact);
+        workflows.ValidateStatus(status);
         if (userId is not null && await users.FindByIdAsync(userId) is null)
             throw new ResidentValidationException("The linked user account does not exist.");
         var resident = await db.Residents.SingleOrDefaultAsync(
@@ -87,13 +92,14 @@ public sealed class ResidentService(
             return null;
         resident.UserId = userId;
         resident.FullName = fullName.Trim();
-        resident.Email = Normalize(email);
-        resident.Phone = Normalize(phone);
-        resident.EmergencyContact = Normalize(emergencyContact);
+        resident.Email = workflows.Normalize(email);
+        resident.Phone = workflows.Normalize(phone);
+        resident.EmergencyContact = workflows.Normalize(emergencyContact);
         if (status is not null)
             resident.Status = status.Value;
         await AuditAndSave(actorId, traceId, societyId, "Update", "Resident", resident.Id, cancellationToken);
-        return Project(resident, true, DirectoryFields);
+        return workflows.Project(
+            resident, true, ResidentWorkflows.DirectoryFields);
     }
 
     public async Task<IReadOnlyList<FamilyContact>> ListFamilyAsync(
@@ -108,8 +114,8 @@ public sealed class ResidentService(
         string actorId, string traceId, Guid societyId, Guid residentId, string name,
         string relationship, CancellationToken cancellationToken)
     {
-        ValidateText(name, 200, nameof(name));
-        ValidateText(relationship, 100, nameof(relationship));
+        workflows.ValidateText(name, 200, nameof(name));
+        workflows.ValidateText(relationship, 100, nameof(relationship));
         await RequireResident(societyId, residentId, cancellationToken);
         var member = new FamilyMember
         {
@@ -132,24 +138,26 @@ public sealed class ResidentService(
 
     public async Task<OwnershipRecord> AddOwnershipAsync(
         string actorId, string traceId, Guid societyId, Guid flatId, Guid residentId,
-        DateOnly effectiveFrom, DateOnly? effectiveUntil, CancellationToken cancellationToken)
+        CivilDate effectiveFrom, CivilDate? effectiveUntil, CancellationToken cancellationToken)
     {
-        ValidateDates(effectiveFrom, effectiveUntil, "Ownership");
+        workflows.ValidatePeriod(effectiveFrom, effectiveUntil, "Ownership");
         await RequireFlatAndResident(societyId, flatId, residentId, cancellationToken);
-        var current = await db.Ownerships.Where(item =>
-            item.SocietyId == societyId && item.FlatId == flatId && item.ResidentId == residentId &&
-            item.EffectiveUntil == null && item.EffectiveFrom != effectiveFrom).OrderByDescending(item => item.EffectiveFrom)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (current is not null && effectiveFrom <= current.EffectiveFrom)
-            throw new ResidentValidationException("The new ownership period overlaps existing history.");
-        if (await db.Ownerships.AnyAsync(item =>
-                item.SocietyId == societyId && item.FlatId == flatId && item.ResidentId == residentId &&
-                item.Id != (current == null ? Guid.Empty : current.Id) &&
-                item.EffectiveFrom <= (effectiveUntil ?? DateOnly.MaxValue) &&
-                (item.EffectiveUntil ?? DateOnly.MaxValue) >= effectiveFrom, cancellationToken))
-            throw new ResidentValidationException("The ownership period overlaps existing history.");
-        if (current is not null)
+        var history = await db.Ownerships.Where(item =>
+                item.SocietyId == societyId &&
+                item.FlatId == flatId &&
+                item.ResidentId == residentId)
+            .ToListAsync(cancellationToken);
+        var transition = workflows.PlanNewPeriod(
+            history.Select(item => new CivilPeriod(
+                item.Id, item.EffectiveFrom, item.EffectiveUntil)).ToList(),
+            effectiveFrom,
+            effectiveUntil,
+            "Ownership");
+        if (transition.ClosesExisting)
+        {
+            var current = history.Single(item => item.Id == transition.ExistingId);
             current.EffectiveUntil = effectiveFrom.AddDays(-1);
+        }
         var item = new Ownership
         {
             Id = Guid.NewGuid(), SocietyId = societyId, FlatId = flatId, ResidentId = residentId,
@@ -171,26 +179,28 @@ public sealed class ResidentService(
 
     public async Task<OccupancyRecord> AddOccupancyAsync(
         string actorId, string traceId, Guid societyId, Guid flatId, Guid residentId,
-        string occupantType, DateOnly moveInDate, DateOnly? moveOutDate,
+        string occupantType, CivilDate moveInDate, CivilDate? moveOutDate,
         CancellationToken cancellationToken)
     {
-        ValidateText(occupantType, 100, nameof(occupantType));
-        ValidateDates(moveInDate, moveOutDate, "Occupancy");
+        workflows.ValidateText(occupantType, 100, nameof(occupantType));
+        workflows.ValidatePeriod(moveInDate, moveOutDate, "Occupancy");
         await RequireFlatAndResident(societyId, flatId, residentId, cancellationToken);
-        var current = await db.Occupancies.Where(item =>
-            item.SocietyId == societyId && item.FlatId == flatId && item.ResidentId == residentId &&
-            item.MoveOutDate == null && item.MoveInDate != moveInDate).OrderByDescending(item => item.MoveInDate)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (current is not null && moveInDate <= current.MoveInDate)
-            throw new ResidentValidationException("The new occupancy period overlaps existing history.");
-        if (await db.Occupancies.AnyAsync(item =>
-                item.SocietyId == societyId && item.FlatId == flatId && item.ResidentId == residentId &&
-                item.Id != (current == null ? Guid.Empty : current.Id) &&
-                item.MoveInDate <= (moveOutDate ?? DateOnly.MaxValue) &&
-                (item.MoveOutDate ?? DateOnly.MaxValue) >= moveInDate, cancellationToken))
-            throw new ResidentValidationException("The occupancy period overlaps existing history.");
-        if (current is not null)
+        var history = await db.Occupancies.Where(item =>
+                item.SocietyId == societyId &&
+                item.FlatId == flatId &&
+                item.ResidentId == residentId)
+            .ToListAsync(cancellationToken);
+        var transition = workflows.PlanNewPeriod(
+            history.Select(item => new CivilPeriod(
+                item.Id, item.MoveInDate, item.MoveOutDate)).ToList(),
+            moveInDate,
+            moveOutDate,
+            "Occupancy");
+        if (transition.ClosesExisting)
+        {
+            var current = history.Single(item => item.Id == transition.ExistingId);
             current.MoveOutDate = moveInDate.AddDays(-1);
+        }
         var item = new Occupancy
         {
             Id = Guid.NewGuid(), SocietyId = societyId, FlatId = flatId, ResidentId = residentId,
@@ -255,14 +265,7 @@ public sealed class ResidentService(
         string actorId, string traceId, Guid societyId, IReadOnlyList<DirectoryRule> rules,
         CancellationToken cancellationToken)
     {
-        var normalized = rules.Select(rule =>
-        {
-            if (rule.Subject != "Resident" || !DirectoryFields.Contains(rule.PermittedField) ||
-                !SocietyRoleNames.Assignable.Contains(rule.AudienceRole) ||
-                rule.AudienceRole == SocietyRoleNames.SocietyAdministrator)
-                throw new ResidentValidationException("The directory rule is invalid.");
-            return rule;
-        }).Distinct().ToList();
+        var normalized = workflows.NormalizeDirectoryRules(rules);
         var existing = await db.DirectoryVisibilities
             .Where(item => item.SocietyId == societyId).ToListAsync(cancellationToken);
         db.DirectoryVisibilities.RemoveRange(existing);
@@ -278,25 +281,13 @@ public sealed class ResidentService(
     private async Task<HashSet<string>> VisibleFieldsAsync(
         Guid societyId, IReadOnlyList<string> roles, CancellationToken cancellationToken)
     {
-        if (roles.Contains(SocietyRoleNames.SocietyAdministrator))
-            return new HashSet<string>(DirectoryFields) { "EmergencyContact" };
-        var visible = await db.DirectoryVisibilities.AsNoTracking()
-            .Where(item => item.SocietyId == societyId && item.Subject == "Resident" &&
-                roles.Contains(item.AudienceRole))
-            .Select(item => item.PermittedField).Distinct().ToListAsync(cancellationToken);
-        if (roles.Contains(SocietyRoleNames.Treasurer))
-            visible.Add("FullName");
-        return visible.ToHashSet();
+        var rules = await db.DirectoryVisibilities.AsNoTracking()
+            .Where(item => item.SocietyId == societyId)
+            .Select(item => new DirectoryRule(
+                item.Subject, item.PermittedField, item.AudienceRole))
+            .ToListAsync(cancellationToken);
+        return workflows.VisibleFields(roles, rules);
     }
-
-    private static ResidentSummary Project(
-        Resident resident, bool own, IReadOnlySet<string> visible) => new(
-        resident.Id, resident.FullName,
-        own || visible.Contains("Email") ? resident.Email : null,
-        own || visible.Contains("Phone") ? resident.Phone : null,
-        own || visible.Contains("EmergencyContact") ? resident.EmergencyContact : null,
-        own || visible.Contains("EmergencyContact") ? resident.UserId : null,
-        resident.Status);
 
     private async Task RequireFlatAndResident(
         Guid societyId, Guid flatId, Guid residentId, CancellationToken cancellationToken)
@@ -320,50 +311,11 @@ public sealed class ResidentService(
         audit.Stage(new AuditEvent
         {
             Id = Guid.NewGuid(), ActorId = actorId, SocietyId = societyId, Action = action,
-            ResourceType = resource, ResourceId = resourceId, OccurredAt = timeProvider.GetUtcNow(),
+            ResourceType = resource, ResourceId = resourceId, OccurredAt = clock.UtcNow,
             Outcome = AuditOutcome.Succeeded, TraceId = traceId
         });
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    private static void ValidateProfile(string fullName, string? email, string? phone, string? emergencyContact)
-    {
-        ValidateText(fullName, 200, nameof(fullName));
-        ValidateOptional(email, 256, nameof(email));
-        ValidateOptional(phone, 30, nameof(phone));
-        ValidateOptional(emergencyContact, 300, nameof(emergencyContact));
-    }
-
-    private static void ValidateOptional(string? value, int maximum, string name)
-    {
-        if (value is not null)
-            ValidateText(value, maximum, name);
-    }
-
-    private static void ValidateStatus(ResidentStatus? status)
-    {
-        if (status is not null && !Enum.IsDefined(status.Value))
-            throw new ResidentValidationException("The resident status is invalid.");
-    }
-
-    private static void ValidateText(string value, int maximum, string name)
-    {
-        if (string.IsNullOrWhiteSpace(value) || value.Trim().Length > maximum)
-            throw new ResidentValidationException($"{name} is invalid.");
-    }
-
-    private static void ValidateDates(DateOnly from, DateOnly? until, string record)
-    {
-        if (until is not null && until < from)
-            throw new ResidentValidationException($"{record} end date cannot precede its start date.");
-    }
-
-    private static void ValidatePage(int page, int pageSize)
-    {
-        if (page < 1 || pageSize is < 1 or > 100)
-            throw new ResidentValidationException("Invalid pagination.");
-    }
-
-    private static string? Normalize(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
+

@@ -20,8 +20,8 @@ public sealed class SocietyRoleAssignment
     public Guid Id { get; set; }
     public Guid MembershipId { get; set; }
     public required string Role { get; set; }
-    public DateOnly EffectiveFrom { get; set; }
-    public DateOnly? EffectiveUntil { get; set; }
+    public CivilDate EffectiveFrom { get; set; }
+    public CivilDate? EffectiveUntil { get; set; }
 }
 
 public sealed class RolePermission

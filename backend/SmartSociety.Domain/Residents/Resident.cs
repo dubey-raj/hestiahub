@@ -1,8 +1,5 @@
-using System.Text.Json.Serialization;
-
 namespace SmartSociety.Domain.Residents;
 
-[JsonConverter(typeof(JsonStringEnumConverter<ResidentStatus>))]
 public enum ResidentStatus
 {
     Active = 1,
@@ -36,8 +33,8 @@ public sealed class Ownership
     public Guid SocietyId { get; set; }
     public Guid FlatId { get; set; }
     public Guid ResidentId { get; set; }
-    public DateOnly EffectiveFrom { get; set; }
-    public DateOnly? EffectiveUntil { get; set; }
+    public CivilDate EffectiveFrom { get; set; }
+    public CivilDate? EffectiveUntil { get; set; }
 }
 
 public sealed class Occupancy
@@ -47,6 +44,6 @@ public sealed class Occupancy
     public Guid FlatId { get; set; }
     public Guid ResidentId { get; set; }
     public required string OccupantType { get; set; }
-    public DateOnly MoveInDate { get; set; }
-    public DateOnly? MoveOutDate { get; set; }
+    public CivilDate MoveInDate { get; set; }
+    public CivilDate? MoveOutDate { get; set; }
 }

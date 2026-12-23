@@ -56,7 +56,7 @@ public static class ReportEndpoints
     }
 
     private static async Task<IResult> GetReport(
-        Guid societyId, string reportType, DateOnly? from, DateOnly? to, int? page, int? pageSize,
+        Guid societyId, string reportType, CivilDate? from, CivilDate? to, int? page, int? pageSize,
         int? financialYear, string? sort, string? direction, HttpContext context, SocietyAuthorization authorization,
         ISocietyPermissionReader permissions, IReportService reports,
         CancellationToken cancellationToken)
@@ -85,7 +85,7 @@ public static class ReportEndpoints
     }
 
     private static async Task<IResult> ExportReport(
-        Guid societyId, string reportType, string? format, DateOnly? from, DateOnly? to,
+        Guid societyId, string reportType, string? format, CivilDate? from, CivilDate? to,
         int? page, int? pageSize, int? financialYear, string? sort, string? direction, HttpContext context,
         SocietyAuthorization authorization, ISocietyPermissionReader permissions,
         IReportService reports, CancellationToken cancellationToken)
@@ -239,7 +239,7 @@ public static class ReportEndpoints
     }
 
     private static ReportFilter Filter(
-        string reportType, DateOnly? from, DateOnly? to, int? page, int? pageSize,
+        string reportType, CivilDate? from, CivilDate? to, int? page, int? pageSize,
         string? sort, string? direction, int? financialYear)
     {
         var normalized = reportType.Trim().ToLowerInvariant();

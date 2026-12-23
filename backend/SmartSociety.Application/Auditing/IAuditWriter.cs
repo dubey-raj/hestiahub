@@ -1,9 +1,5 @@
-using SmartSociety.Domain.Auditing;
-
 namespace SmartSociety.Application.Auditing;
 
-public interface IAuditWriter
+public interface IAuditWriter : Infrastructure.IAuditWriter
 {
-    // The caller must commit the staged event with its operation in the same unit of work.
-    void Stage(AuditEvent auditEvent);
 }

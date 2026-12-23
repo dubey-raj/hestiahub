@@ -8,7 +8,7 @@ public sealed class PenaltySettlement
     public Guid SocietyId { get; set; }
     public Guid InvoiceId { get; set; }
     public Guid PaymentId { get; set; }
-    public DateOnly SettlementDate { get; set; }
+    public CivilDate SettlementDate { get; set; }
     public decimal Amount { get; set; }
     public decimal TaxAmount { get; set; }
     public PaymentAllocationSource Source { get; set; }

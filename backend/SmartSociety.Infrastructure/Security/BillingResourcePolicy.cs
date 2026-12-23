@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Security;
 using SmartSociety.Domain.Residents;
 using SmartSociety.Domain.Societies;
@@ -6,7 +7,7 @@ using SmartSociety.Infrastructure.Persistence;
 
 namespace SmartSociety.Infrastructure.Security;
 
-public sealed class BillingResourcePolicy(SocietyDbContext db, TimeProvider timeProvider)
+public sealed class BillingResourcePolicy(SocietyDbContext db, IClock clock)
     : ISocietyResourcePolicy
 {
     public const string ChargeRule = "ChargeRule";
@@ -90,6 +91,7 @@ public sealed class BillingResourcePolicy(SocietyDbContext db, TimeProvider time
             return false;
         if (request.ResourceId == request.SocietyId && request.Resource is Invoice or Payment)
             return true;
+        var today = clock.IndiaToday();
         var flatAndDate = request.Resource switch
         {
             Invoice => await db.Invoices.AsNoTracking()
@@ -105,8 +107,7 @@ public sealed class BillingResourcePolicy(SocietyDbContext db, TimeProvider time
                 .Select(item => new
                 {
                     FlatId = item.Id,
-                    Date = DateOnly.FromDateTime(
-                        timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime)
+                    Date = today
                 }).SingleOrDefaultAsync(cancellationToken),
             _ => null
         };

@@ -24,7 +24,7 @@ public sealed class Payment
     public Guid Id { get; set; }
     public Guid SocietyId { get; set; }
     public Guid FlatId { get; set; }
-    public DateOnly PaymentDate { get; set; }
+    public CivilDate PaymentDate { get; set; }
     public decimal Amount { get; set; }
     public required string Currency { get; set; }
     public required string Mode { get; set; }

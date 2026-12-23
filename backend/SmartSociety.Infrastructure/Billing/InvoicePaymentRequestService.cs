@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using QRCoder;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Infrastructure.Persistence;
 
@@ -10,7 +11,7 @@ namespace SmartSociety.Infrastructure.Billing;
 
 public sealed class InvoicePaymentRequestService(
     SocietyDbContext db, IConfiguration configuration, IPenaltyCalculator penalties,
-    TimeProvider timeProvider)
+    IClock clock, BillingWorkflows workflows)
     : IInvoicePaymentRequestService
 {
     public async Task<InvoicePaymentRequestAvailability> EnsureCurrentAsync(
@@ -33,14 +34,12 @@ public sealed class InvoicePaymentRequestService(
         var amount = await OutstandingAsync(societyId, invoice.Id, cancellationToken) +
             (await penalties.ProjectAsync(
                 societyId, invoice.Id, IndiaToday(), cancellationToken)).Due;
-        if (amount > 0 &&
-            decimal.Round(amount, 2, MidpointRounding.AwayFromZero) != amount)
-            throw new BillingValidationException("The invoice amount is not in paise precision.");
+        workflows.ValidateCurrencyPrecision(amount);
 
         var current = await db.InvoicePaymentRequests.SingleOrDefaultAsync(
             item => item.SocietyId == societyId && item.InvoiceId == invoice.Id &&
                 item.IsCurrent, cancellationToken);
-        var now = timeProvider.GetUtcNow();
+        var now = clock.UtcNow;
         var eligible = persistedInvoice.Status is not InvoiceStatus.Cancelled and not InvoiceStatus.Paid &&
             amount > 0;
         if (!eligible)
@@ -59,7 +58,7 @@ public sealed class InvoicePaymentRequestService(
             await transaction.CommitAsync(cancellationToken);
             return new InvoicePaymentRequestAvailability(false, "vpa-not-configured", null);
         }
-        if (!IsValidVpa(configuredVpa))
+        if (!workflows.IsValidVpa(configuredVpa))
         {
             Supersede(current, now);
             await db.SaveChangesAsync(cancellationToken);
@@ -110,15 +109,15 @@ public sealed class InvoicePaymentRequestService(
             .SingleAsync(cancellationToken);
         return new InvoicePaymentReferenceRecord(
             request.Id, request.InvoiceId, flatId, request.Reference,
-            FormatAmount(request.Amount), request.Currency, request.RecipientVpa,
+            workflows.FormatAmount(request.Amount), request.Currency, request.RecipientVpa,
             request.IsCurrent, request.CreatedAt);
     }
 
-    private static InvoicePaymentRequestAvailability Available(
+    private InvoicePaymentRequestAvailability Available(
         InvoicePaymentRequest request, string societyName)
     {
-        var amount = FormatAmount(request.Amount);
-        var uri = BuildPaymentUri(
+        var amount = workflows.FormatAmount(request.Amount);
+        var uri = workflows.BuildPaymentUri(
             request.RecipientVpa, societyName, amount, request.Reference, request.InvoiceId);
         using var qrData = QRCodeGenerator.GenerateQrCode(uri, QRCodeGenerator.ECCLevel.M);
         using var svg = new SvgQRCode(qrData);
@@ -128,34 +127,6 @@ public sealed class InvoicePaymentRequestService(
                 request.Id, request.InvoiceId, request.Reference, amount, request.Currency,
                 request.RecipientVpa, uri, svg.GetGraphic(8)));
     }
-
-    private static string BuildPaymentUri(
-        string vpa, string societyName, string amount, string reference, Guid invoiceId)
-    {
-        var parameters = new[]
-        {
-            ("pa", vpa),
-            ("pn", societyName),
-            ("am", amount),
-            ("cu", "INR"),
-            ("tr", reference),
-            ("tn", $"Invoice {invoiceId:D}")
-        };
-        return "upi://pay?" + string.Join("&", parameters.Select(item =>
-            $"{Uri.EscapeDataString(item.Item1)}={Uri.EscapeDataString(item.Item2)}"));
-    }
-
-    private static bool IsValidVpa(string vpa)
-    {
-        var separator = vpa.IndexOf('@');
-        return vpa.Length <= 255 && separator > 0 && separator < vpa.Length - 1 &&
-            separator == vpa.LastIndexOf('@') &&
-            vpa.All(character =>
-                char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-' or '@');
-    }
-
-    private static string FormatAmount(decimal amount) =>
-        amount.ToString("0.00", CultureInfo.InvariantCulture);
 
     private async Task<decimal> OutstandingAsync(
         Guid societyId, Guid invoiceId, CancellationToken cancellationToken)
@@ -172,8 +143,7 @@ public sealed class InvoicePaymentRequestService(
         return decimal.Max(0, original - allocations - reversals);
     }
 
-    private DateOnly IndiaToday() =>
-        DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
+    private CivilDate IndiaToday() => clock.IndiaToday();
 
     private static void Supersede(InvoicePaymentRequest? request, DateTimeOffset now)
     {

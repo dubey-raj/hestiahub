@@ -9,14 +9,14 @@ public sealed record ResidentSummary(
 public sealed record FamilyContact(Guid Id, string Name, string Relationship);
 
 public sealed record OwnershipRecord(
-    Guid Id, Guid FlatId, Guid ResidentId, DateOnly EffectiveFrom, DateOnly? EffectiveUntil);
+    Guid Id, Guid FlatId, Guid ResidentId, CivilDate EffectiveFrom, CivilDate? EffectiveUntil);
 
 public sealed record OccupancyRecord(
-    Guid Id, Guid FlatId, Guid ResidentId, string OccupantType, DateOnly MoveInDate, DateOnly? MoveOutDate);
+    Guid Id, Guid FlatId, Guid ResidentId, string OccupantType, CivilDate MoveInDate, CivilDate? MoveOutDate);
 
 public sealed record FlatRelationshipRecord(
     Guid Id, Guid FlatId, string BuildingName, string WingName, string Flat,
-    string? Owner, DateOnly? OccupiedDate, DateOnly? OccupationEndDate);
+    string? Owner, CivilDate? OccupiedDate, CivilDate? OccupationEndDate);
 
 public sealed record FlatRelationshipOption(Guid Id, string Label);
 
@@ -56,12 +56,12 @@ public interface IResidentService
         Guid societyId, Guid flatId, CancellationToken cancellationToken);
     Task<OwnershipRecord> AddOwnershipAsync(
         string actorId, string traceId, Guid societyId, Guid flatId, Guid residentId,
-        DateOnly effectiveFrom, DateOnly? effectiveUntil, CancellationToken cancellationToken);
+        CivilDate effectiveFrom, CivilDate? effectiveUntil, CancellationToken cancellationToken);
     Task<IReadOnlyList<OccupancyRecord>> ListOccupanciesAsync(
         Guid societyId, Guid flatId, CancellationToken cancellationToken);
     Task<OccupancyRecord> AddOccupancyAsync(
         string actorId, string traceId, Guid societyId, Guid flatId, Guid residentId,
-        string occupantType, DateOnly moveInDate, DateOnly? moveOutDate,
+        string occupantType, CivilDate moveInDate, CivilDate? moveOutDate,
         CancellationToken cancellationToken);
     Task<FlatRelationshipView> GetFlatRelationshipsAsync(
         Guid societyId, CancellationToken cancellationToken);

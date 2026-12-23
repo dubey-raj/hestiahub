@@ -126,7 +126,7 @@ public static class SocietyEndpoints
         if (!await authorization.IsAllowedAsync(request, cancellationToken))
             return await Denied(context, actorId, "Read", BillingResourcePolicy.MyFlat, societyId);
 
-        var today = DateOnly.FromDateTime(
+        var today = CivilDate.FromDateTime(
             DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(5.5)).DateTime);
         var items = await (
             from resident in db.Residents.AsNoTracking()
@@ -197,7 +197,7 @@ public static class SocietyEndpoints
                 return await Invalid(
                     context, actorId, "List", SocietyManagementPolicy.Membership,
                     "Invalid role filter.", societyId);
-            var today = DateOnly.FromDateTime(
+            var today = CivilDate.FromDateTime(
                 DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(5.5)).DateTime);
             var roleUserIds = await (
                 from membership in db.SocietyMemberships.AsNoTracking()
@@ -597,14 +597,14 @@ public sealed record FlatRequest(
     Guid FloorId, string Identifier, string Type, decimal Area, int ParkingCount, bool UsesSharedParking,
     string OccupancyStatus);
 public sealed record MembershipRequest(
-    string UserId, string Role, DateOnly EffectiveFrom, DateOnly? EffectiveUntil);
+    string UserId, string Role, CivilDate EffectiveFrom, CivilDate? EffectiveUntil);
 public sealed record PermissionRequest(IReadOnlyList<PermissionRecord> Items);
 public sealed record InitialAdministratorRequest(string Email, string Password);
 public sealed record CreateSocietyUserRequest(
     string Email,
     string Password,
     string Role,
-    DateOnly EffectiveFrom,
-    DateOnly? EffectiveUntil);
+    CivilDate EffectiveFrom,
+    CivilDate? EffectiveUntil);
 
 public sealed record UserOptionRecord(string Id, string Email);

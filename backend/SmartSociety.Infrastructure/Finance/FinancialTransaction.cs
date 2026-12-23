@@ -1,155 +1,129 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using SmartSociety.Application.Auditing;
-using SmartSociety.Domain.Auditing;
+using Microsoft.EntityFrameworkCore.Storage;
+using SmartSociety.Application.Finance;
 using SmartSociety.Infrastructure.Persistence;
 
 namespace SmartSociety.Infrastructure.Finance;
 
-public sealed record FinancialSubmissionScope(
-    Guid SocietyId, string ActorId, string Operation, string SubmissionIdentifier, string RequestFingerprint,
-    string? TraceId = null);
-
-public sealed record FinancialOutcome(int StatusCode, string? JsonBody);
-
-public enum FinancialSubmissionDisposition
+public sealed class FinancialTransaction(
+    FinancialTransactionWorkflow workflow) : IFinancialTransaction
 {
-    Committed,
-    Replayed,
-    Denied,
-    Conflict
+    public Task<FinancialSubmissionResult> ExecuteAsync(
+        FinancialSubmissionScope scope,
+        FinancialAuthorizationCallback authorize,
+        FinancialMutationCallback execute,
+        CancellationToken cancellationToken) =>
+        workflow.ExecuteAsync(
+            scope, authorize, execute, cancellationToken);
 }
 
-public sealed record FinancialSubmissionResult(FinancialSubmissionDisposition Disposition, FinancialOutcome? Outcome);
-
-public sealed class FinancialTransaction(SocietyDbContext db, IAuditWriter audit, TimeProvider timeProvider)
+public sealed class EfFinancialTransactionStore(SocietyDbContext db)
+    : IFinancialTransactionStore
 {
-    public async Task<FinancialSubmissionResult> ExecuteAsync(
+    private IDbContextTransaction? _transaction;
+
+    public bool HasPendingWrites => db.ChangeTracker.HasChanges();
+
+    public async Task BeginAsync(CancellationToken cancellationToken)
+    {
+        if (_transaction is not null)
+        {
+            throw new InvalidOperationException(
+                "A financial transaction is already active.");
+        }
+        _transaction = await db.Database.BeginTransactionAsync(
+            cancellationToken);
+    }
+
+    public async Task CommitAsync(CancellationToken cancellationToken)
+    {
+        if (_transaction is null)
+        {
+            throw new InvalidOperationException(
+                "No financial transaction is active.");
+        }
+        await _transaction.CommitAsync(cancellationToken);
+        await _transaction.DisposeAsync();
+        _transaction = null;
+    }
+
+    public async Task RollbackAsync(CancellationToken cancellationToken)
+    {
+        if (_transaction is null)
+        {
+            db.ChangeTracker.Clear();
+            return;
+        }
+        try
+        {
+            await _transaction.RollbackAsync(cancellationToken);
+        }
+        finally
+        {
+            await _transaction.DisposeAsync();
+            _transaction = null;
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    public async Task<bool> InsertAsync(
         FinancialSubmissionScope scope,
-        Func<CancellationToken, Task<bool>> authorize,
-        Func<CancellationToken, Task<FinancialOutcome>> execute,
+        string normalizedFingerprint,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(scope);
-        ArgumentNullException.ThrowIfNull(authorize);
-        ArgumentNullException.ThrowIfNull(execute);
-        if (scope.SocietyId == Guid.Empty)
-        {
-            throw new ArgumentException("A society identifier is required.", nameof(scope));
-        }
-        ArgumentException.ThrowIfNullOrWhiteSpace(scope.ActorId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(scope.Operation);
-        ArgumentException.ThrowIfNullOrWhiteSpace(scope.SubmissionIdentifier);
-        if (scope.RequestFingerprint is null || scope.RequestFingerprint.Length != 64 ||
-            !scope.RequestFingerprint.All(Uri.IsHexDigit))
-        {
-            throw new ArgumentException("A SHA-256 request fingerprint is required.", nameof(scope));
-        }
-        if (scope.TraceId is not null && string.IsNullOrWhiteSpace(scope.TraceId))
-        {
-            throw new ArgumentException("A trace identifier must not be blank.", nameof(scope));
-        }
-        if (db.ChangeTracker.HasChanges())
-        {
-            throw new InvalidOperationException("The financial transaction requires a clean context.");
-        }
-
-        var fingerprint = scope.RequestFingerprint.ToUpperInvariant();
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var authorized = await authorize(cancellationToken);
-        if (db.ChangeTracker.HasChanges())
-        {
-            throw new InvalidOperationException("Authorization must not modify data.");
-        }
-        if (!authorized)
-        {
-            await RecordAudit(scope, AuditOutcome.Denied, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return new(FinancialSubmissionDisposition.Denied, null);
-        }
-
         var id = Guid.NewGuid();
-        var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        return await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "FinancialSubmissions"
                 ("Id", "SocietyId", "ActorId", "Operation", "SubmissionIdentifier", "RequestFingerprint")
-            VALUES ({id}, {scope.SocietyId}, {scope.ActorId}, {scope.Operation}, {scope.SubmissionIdentifier}, {fingerprint})
+            VALUES ({id}, {scope.SocietyId}, {scope.ActorId}, {scope.Operation}, {scope.SubmissionIdentifier}, {normalizedFingerprint})
             ON CONFLICT ("SocietyId", "ActorId", "Operation", "SubmissionIdentifier") DO NOTHING
-            """, cancellationToken);
+            """, cancellationToken) == 1;
+    }
 
+    public async Task<FinancialSubmissionRecord> FindAsync(
+        FinancialSubmissionScope scope,
+        CancellationToken cancellationToken)
+    {
         var submission = await db.FinancialSubmissions.SingleAsync(item =>
-            item.SocietyId == scope.SocietyId && item.ActorId == scope.ActorId &&
-            item.Operation == scope.Operation && item.SubmissionIdentifier == scope.SubmissionIdentifier,
+            item.SocietyId == scope.SocietyId &&
+            item.ActorId == scope.ActorId &&
+            item.Operation == scope.Operation &&
+            item.SubmissionIdentifier == scope.SubmissionIdentifier,
             cancellationToken);
-        authorized = await authorize(cancellationToken);
-        if (db.ChangeTracker.HasChanges())
-        {
-            throw new InvalidOperationException("Authorization must not modify data.");
-        }
-        if (!authorized)
-        {
-            if (inserted == 1)
-            {
-                db.FinancialSubmissions.Remove(submission);
-            }
-            await RecordAudit(scope, AuditOutcome.Denied, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return new(FinancialSubmissionDisposition.Denied, null);
-        }
+        return new FinancialSubmissionRecord(
+            submission.Id,
+            submission.RequestFingerprint,
+            submission.OutcomeStatusCode,
+            submission.OutcomeBody);
+    }
 
-        if (inserted == 0)
+    public void Remove(Guid submissionId)
+    {
+        var submission = db.FinancialSubmissions.Local.SingleOrDefault(
+            item => item.Id == submissionId);
+        if (submission is null)
         {
-            if (submission.RequestFingerprint != fingerprint)
-            {
-                await RecordAudit(scope, AuditOutcome.Denied, cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                return new(FinancialSubmissionDisposition.Conflict, null);
-            }
-
-            if (submission.OutcomeStatusCode is null)
-            {
-                throw new InvalidOperationException("The committed financial submission has no outcome.");
-            }
-
-            await RecordAudit(scope, AuditOutcome.Allowed, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return new(FinancialSubmissionDisposition.Replayed,
-                new FinancialOutcome(submission.OutcomeStatusCode.Value, submission.OutcomeBody));
+            throw new InvalidOperationException(
+                "The financial submission is not tracked.");
         }
+        db.FinancialSubmissions.Remove(submission);
+    }
 
-        var outcome = await execute(cancellationToken);
-        ArgumentNullException.ThrowIfNull(outcome);
-        if (outcome.StatusCode is < 200 or >= 300 ||
-            (outcome.StatusCode == 204 && outcome.JsonBody is not null) ||
-            (outcome.StatusCode != 204 && outcome.JsonBody is null))
+    public void SetOutcome(
+        Guid submissionId,
+        FinancialOutcome outcome)
+    {
+        var submission = db.FinancialSubmissions.Local.SingleOrDefault(
+            item => item.Id == submissionId);
+        if (submission is null)
         {
-            throw new InvalidOperationException("A successful financial outcome must contain a valid response.");
+            throw new InvalidOperationException(
+                "The financial submission is not tracked.");
         }
-        if (outcome.JsonBody is not null)
-        {
-            using var json = JsonDocument.Parse(outcome.JsonBody);
-        }
-
         submission.OutcomeStatusCode = outcome.StatusCode;
         submission.OutcomeBody = outcome.JsonBody;
-        await RecordAudit(scope, AuditOutcome.Succeeded, cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return new(FinancialSubmissionDisposition.Committed, outcome);
     }
 
-    private async Task RecordAudit(FinancialSubmissionScope scope, AuditOutcome outcome, CancellationToken cancellationToken)
-    {
-        audit.Stage(new AuditEvent
-        {
-            Id = Guid.NewGuid(),
-            SocietyId = scope.SocietyId,
-            ActorId = scope.ActorId,
-            Action = scope.Operation,
-            ResourceType = "FinancialSubmission",
-            ResourceId = scope.SocietyId,
-            OccurredAt = timeProvider.GetUtcNow(),
-            Outcome = outcome,
-            TraceId = scope.TraceId
-        });
-        await db.SaveChangesAsync(cancellationToken);
-    }
+    public Task SaveAsync(CancellationToken cancellationToken) =>
+        db.SaveChangesAsync(cancellationToken);
 }

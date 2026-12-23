@@ -6,6 +6,8 @@ using System.Text.Json;
 using SmartSociety.Api.Auth;
 using SmartSociety.Application.Billing;
 using SmartSociety.Application.Payments;
+using SmartSociety.Application.Finance;
+using SmartSociety.Application.Notifications;
 using SmartSociety.Application.Security;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Infrastructure.Finance;
@@ -19,7 +21,7 @@ public static class PaymentEndpoints
     private const string RecordOperation = "PaymentRecord";
     private const string AdjustmentOperation = "FinancialAdjustment";
     private const string UpiReconciliationOperation = "UpiPaymentReconciliation";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = Serialization.JsonOptions.Create();
 
     public static void MapPaymentEndpoints(this WebApplication app)
     {
@@ -38,7 +40,8 @@ public static class PaymentEndpoints
     private static async Task<IResult> RecordPayment(
         Guid societyId, RecordPaymentRequest request, HttpContext context,
         SocietyAuthorization authorization, IPaymentService payments,
-        IPaymentNotifications notifications, SocietyDbContext db,
+        IPaymentNotifications notifications, NotificationWorkflows notificationWorkflows,
+        SocietyDbContext db,
         FinancialTransaction transaction, ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -89,7 +92,7 @@ public static class PaymentEndpoints
         }
         AccessAudit.MarkRecorded(context);
         var logger = loggerFactory.CreateLogger(nameof(PaymentEndpoints));
-        if (result.Disposition == FinancialSubmissionDisposition.Committed &&
+        if (notificationWorkflows.ShouldDispatch(result) &&
             result.Outcome?.JsonBody is { } outcomeJson)
         {
             await DispatchPaymentNotificationAsync(
@@ -189,7 +192,8 @@ public static class PaymentEndpoints
     private static async Task<IResult> ReconcileUpiPayment(
         Guid societyId, ReconcileUpiPaymentRequest request, HttpContext context,
         SocietyAuthorization authorization, IInvoicePaymentRequestService paymentRequests,
-        IPaymentService payments, IPaymentNotifications notifications, SocietyDbContext db,
+        IPaymentService payments, IPaymentNotifications notifications,
+        NotificationWorkflows notificationWorkflows, SocietyDbContext db,
         FinancialTransaction transaction, ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -197,7 +201,7 @@ public static class PaymentEndpoints
             request.RequestReference.Trim().Length > 35 ||
             string.IsNullOrWhiteSpace(request.BankTransactionId) ||
             request.BankTransactionId.Trim().Length > 200 ||
-            !DateOnly.TryParseExact(request.StatementDate, "yyyy-MM-dd",
+            !CivilDate.TryParseExact(request.StatementDate, "yyyy-MM-dd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out var statementDate) ||
             !decimal.TryParse(request.Amount?.Trim(), NumberStyles.Number,
                 CultureInfo.InvariantCulture, out var amount) ||
@@ -259,7 +263,7 @@ public static class PaymentEndpoints
                 context, "ReconcileUPI", "InvoicePaymentRequest", societyId, societyId);
         AccessAudit.MarkRecorded(context);
         var logger = loggerFactory.CreateLogger(nameof(PaymentEndpoints));
-        if (result.Disposition == FinancialSubmissionDisposition.Committed &&
+        if (notificationWorkflows.ShouldDispatch(result) &&
             result.Outcome?.JsonBody is { } outcomeJson)
         {
             try
@@ -342,7 +346,8 @@ public static class PaymentEndpoints
     private static async Task<IResult> CreateAdjustment(
         Guid societyId, CreateAdjustmentRequest request, HttpContext context,
         SocietyAuthorization authorization, IPaymentService payments,
-        IPaymentNotifications notifications, SocietyDbContext db,
+        IPaymentNotifications notifications, NotificationWorkflows notificationWorkflows,
+        SocietyDbContext db,
         FinancialTransaction transaction, ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -391,7 +396,7 @@ public static class PaymentEndpoints
         }
         AccessAudit.MarkRecorded(context);
         var logger = loggerFactory.CreateLogger(nameof(PaymentEndpoints));
-        if (result.Disposition == FinancialSubmissionDisposition.Committed &&
+        if (notificationWorkflows.ShouldDispatch(result) &&
             result.Outcome?.JsonBody is { } outcomeJson)
         {
             try
@@ -500,7 +505,7 @@ public static class PaymentEndpoints
             decimal.TryParse(request.Amount, NumberStyles.Number, CultureInfo.InvariantCulture,
                 out var amount) ? amount :
                 throw new PaymentValidationException("Amount must be a decimal string."),
-            DateOnly.TryParseExact(request.PaymentDate, "yyyy-MM-dd",
+            CivilDate.TryParseExact(request.PaymentDate, "yyyy-MM-dd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date :
                 throw new PaymentValidationException("Payment date must use YYYY-MM-DD."),
             request.Mode, request.PayerReference, request.ExternalReference);

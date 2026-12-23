@@ -12,16 +12,16 @@ public sealed record SocietyUserCreation(
     string Email,
     string Password,
     string Role,
-    DateOnly EffectiveFrom,
-    DateOnly? EffectiveUntil);
+    CivilDate EffectiveFrom,
+    CivilDate? EffectiveUntil);
 
 public sealed record SocietyUserCreated(
     string UserId,
     Guid MembershipId,
     string Role,
     string Status,
-    DateOnly EffectiveFrom,
-    DateOnly? EffectiveUntil);
+    CivilDate EffectiveFrom,
+    CivilDate? EffectiveUntil);
 
 public sealed record WingRecord(Guid Id, Guid BuildingId, string Name);
 
@@ -32,7 +32,7 @@ public sealed record FlatRecord(
     string OccupancyStatus);
 
 public sealed record MembershipRecord(
-    Guid MembershipId, string UserId, string Role, string Status, DateOnly EffectiveFrom, DateOnly? EffectiveUntil);
+    Guid MembershipId, string UserId, string Role, string Status, CivilDate EffectiveFrom, CivilDate? EffectiveUntil);
 
 public sealed record PermissionRecord(string Role, string Resource, string Action);
 
@@ -83,7 +83,7 @@ public interface ISocietyService
         Guid societyId, int page, int pageSize, CancellationToken cancellationToken);
     Task<MembershipRecord> AssignMembershipAsync(
         string actorId, string traceId, Guid societyId, string userId, string role,
-        DateOnly effectiveFrom, DateOnly? effectiveUntil, CancellationToken cancellationToken);
+        CivilDate effectiveFrom, CivilDate? effectiveUntil, CancellationToken cancellationToken);
     Task<SocietyPage<PermissionRecord>> ListPermissionsAsync(
         Guid societyId, int page, int pageSize, CancellationToken cancellationToken);
     Task ReplacePermissionsAsync(

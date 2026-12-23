@@ -10,7 +10,7 @@ public static class SocietyRoleNames
     public const string Tenant = "Tenant";
     public const string MaintenanceStaff = "MaintenanceStaff";
 
-    public static IReadOnlySet<string> Assignable { get; } = new HashSet<string>(
+    public static IReadOnlyCollection<string> Assignable { get; } = new HashSet<string>(
     [
         SocietyAdministrator, Treasurer, CommitteeMember, FlatOwner, Tenant, MaintenanceStaff
     ]);

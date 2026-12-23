@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Auditing;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Domain.Payments;
@@ -9,10 +10,11 @@ using SmartSociety.Infrastructure.Persistence;
 namespace SmartSociety.Infrastructure.Billing;
 
 public sealed class PenaltyCalculator(
-    SocietyDbContext db, IAuditWriter audit, TimeProvider timeProvider) : IPenaltyCalculator
+    SocietyDbContext db, SmartSociety.Application.Auditing.IAuditWriter audit, IClock clock,
+    BillingWorkflows workflows) : IPenaltyCalculator
 {
     public async Task<PenaltyProjection> ProjectAsync(
-        Guid societyId, Guid invoiceId, DateOnly asOfDate, CancellationToken cancellationToken)
+        Guid societyId, Guid invoiceId, CivilDate asOfDate, CancellationToken cancellationToken)
     {
         var invoice = await db.Invoices.AsNoTracking().SingleOrDefaultAsync(
             item => item.Id == invoiceId && item.SocietyId == societyId, cancellationToken);
@@ -30,27 +32,15 @@ public sealed class PenaltyCalculator(
                 accrualThrough = fullyPaid.Value;
         }
 
-        var lateMonthDates = LateMonthDates(invoice.DueDate, accrualThrough).ToList();
-        decimal accrued = 0;
-        decimal tax = 0;
-        decimal monthlyAmount = 0;
-        decimal taxRate = 0;
-        foreach (var lateMonthDate in lateMonthDates)
-        {
-            var policy = await db.PenaltyPolicies.AsNoTracking()
-                .Where(item => item.SocietyId == societyId &&
-                    item.EffectiveFrom <= lateMonthDate &&
-                    (item.EffectiveUntil == null || item.EffectiveUntil >= lateMonthDate))
-                .OrderByDescending(item => item.EffectiveFrom).ThenByDescending(item => item.Id)
-                .FirstOrDefaultAsync(cancellationToken);
-            if (policy is null)
-                continue;
-            monthlyAmount = policy.MonthlyAmount;
-            taxRate = policy.TaxRate;
-            var periodPenalty = Round(policy.MonthlyAmount);
-            accrued += periodPenalty;
-            tax += Round(periodPenalty * policy.TaxRate / 100m);
-        }
+        var policies = await db.PenaltyPolicies.AsNoTracking()
+            .Where(item => item.SocietyId == societyId)
+            .Select(item => new PenaltyPolicyWindow(
+                item.Id,
+                item.MonthlyAmount,
+                item.TaxRate,
+                item.EffectiveFrom,
+                item.EffectiveUntil))
+            .ToListAsync(cancellationToken);
 
         var settledParts = await db.PenaltySettlements.AsNoTracking()
             .Where(item => item.SocietyId == societyId && item.InvoiceId == invoiceId &&
@@ -64,11 +54,13 @@ public sealed class PenaltyCalculator(
             .SingleOrDefaultAsync(cancellationToken);
         var settledPrincipal = settledParts?.Principal ?? 0;
         var settledTax = settledParts?.Tax ?? 0;
-        var dueTax = decimal.Max(0, tax - settledTax);
-        var dueWithTax = decimal.Max(0, accrued - settledPrincipal) + dueTax;
-        return new PenaltyProjection(
-            monthlyAmount, taxRate, lateMonthDates.Count, accrued,
-            settledPrincipal + settledTax, dueWithTax, dueTax, asOfDate);
+        return workflows.CalculatePenalty(
+            invoice.DueDate,
+            accrualThrough,
+            asOfDate,
+            policies,
+            settledPrincipal,
+            settledTax);
     }
 
     public async Task<PenaltyPolicyRecord?> GetPolicyAsync(
@@ -87,12 +79,7 @@ public sealed class PenaltyCalculator(
         string actorId, string traceId, Guid societyId, UpsertPenaltyPolicy request,
         CancellationToken cancellationToken)
     {
-        if (request.MonthlyAmount < 0 || Round(request.MonthlyAmount) != request.MonthlyAmount)
-            throw new BillingValidationException(
-                "Penalty monthly amount must be non-negative with two decimal places.");
-        if (request.TaxRate is < 0 or > 100 || decimal.Round(request.TaxRate, 4) != request.TaxRate)
-            throw new BillingValidationException(
-                "Penalty tax rate must be between 0 and 100 with at most four decimals.");
+        workflows.ValidatePenaltyPolicy(request);
 
         var lockKey = $"penalty-policy:{societyId:D}";
         await db.Database.ExecuteSqlInterpolatedAsync(
@@ -116,7 +103,7 @@ public sealed class PenaltyCalculator(
         {
             Id = Guid.NewGuid(), SocietyId = societyId, MonthlyAmount = request.MonthlyAmount,
             TaxRate = request.TaxRate, EffectiveFrom = request.EffectiveFrom,
-            CreatedAt = timeProvider.GetUtcNow(), CreatedBy = actorId
+            CreatedAt = clock.UtcNow, CreatedBy = actorId
         };
         db.PenaltyPolicies.Add(policy);
         audit.Stage(new AuditEvent
@@ -132,7 +119,7 @@ public sealed class PenaltyCalculator(
 
     public async Task<decimal> SettleAsync(
         string actorId, Guid societyId, Guid invoiceId, Guid paymentId,
-        decimal available, DateOnly paymentDate, PaymentAllocationSource source,
+        decimal available, CivilDate paymentDate, PaymentAllocationSource source,
         CancellationToken cancellationToken)
     {
         if (available <= 0)
@@ -142,14 +129,14 @@ public sealed class PenaltyCalculator(
         if (amount <= 0)
             return 0;
         var taxPortion = projection.Due == projection.Tax ? amount :
-            Round(amount * projection.Tax / projection.Due);
+            workflows.RoundCurrency(amount * projection.Tax / projection.Due);
         taxPortion = decimal.Min(taxPortion, projection.Tax);
         var principal = amount - taxPortion;
         db.PenaltySettlements.Add(new PenaltySettlement
         {
             Id = Guid.NewGuid(), SocietyId = societyId, InvoiceId = invoiceId, PaymentId = paymentId,
             SettlementDate = paymentDate, Amount = principal, TaxAmount = taxPortion,
-            Source = source, CreatedAt = timeProvider.GetUtcNow()
+            Source = source, CreatedAt = clock.UtcNow
         });
         return amount;
     }
@@ -161,11 +148,11 @@ public sealed class PenaltyCalculator(
             item.SocietyId == societyId && item.PaymentId == paymentId && item.ReversedAt == null)
             .ToListAsync(cancellationToken);
         foreach (var settlement in settlements)
-            settlement.ReversedAt = timeProvider.GetUtcNow();
+            settlement.ReversedAt = clock.UtcNow;
     }
 
     private async Task<decimal> OriginalOutstandingAsync(
-        Guid societyId, Guid invoiceId, DateOnly asOfDate, CancellationToken cancellationToken)
+        Guid societyId, Guid invoiceId, CivilDate asOfDate, CancellationToken cancellationToken)
     {
         var lines = await db.InvoiceLines.AsNoTracking()
             .Where(item => item.SocietyId == societyId && item.InvoiceId == invoiceId)
@@ -185,7 +172,7 @@ public sealed class PenaltyCalculator(
         return decimal.Max(0, lines - allocations);
     }
 
-    private async Task<DateOnly?> FirstOriginalPaymentCompletionDateAsync(
+    private async Task<CivilDate?> FirstOriginalPaymentCompletionDateAsync(
         Guid societyId, Guid invoiceId, CancellationToken cancellationToken)
     {
         var dates = await (
@@ -203,30 +190,6 @@ public sealed class PenaltyCalculator(
         return null;
     }
 
-    private DateOnly IndiaToday() =>
-        DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
-
-    private static IEnumerable<DateOnly> LateMonthDates(DateOnly dueDate, DateOnly asOfDate)
-    {
-        if (asOfDate <= dueDate)
-            yield break;
-        var elapsedMonths = (asOfDate.Year - dueDate.Year) * 12 + asOfDate.Month - dueDate.Month;
-        if (asOfDate.Day > dueDate.Day)
-            elapsedMonths++;
-        for (var index = 0; index < Math.Max(1, elapsedMonths); index++)
-        {
-            yield return AddMonthClamped(dueDate, index);
-        }
-    }
-
-    private static DateOnly AddMonthClamped(DateOnly date, int months)
-    {
-        var target = date.AddMonths(months);
-        var lastDay = DateTime.DaysInMonth(target.Year, target.Month);
-        return date.Day > lastDay ? new DateOnly(target.Year, target.Month, lastDay) :
-            new DateOnly(target.Year, target.Month, date.Day);
-    }
-
-    private static decimal Round(decimal value) =>
-        decimal.Round(value, 2, MidpointRounding.AwayFromZero);
+    private CivilDate IndiaToday() => clock.IndiaToday();
 }
+

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Globalization;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Notifications;
 using SmartSociety.Application.Payments;
 using SmartSociety.Domain.Notifications;
@@ -11,16 +12,15 @@ using SmartSociety.Infrastructure.Persistence;
 namespace SmartSociety.Infrastructure.Notifications;
 
 public sealed class NotificationService(
-    SocietyDbContext db, IEmailNotificationSender email, TimeProvider timeProvider,
-    ILogger<NotificationService> logger) : INotificationService
+    SocietyDbContext db, IEmailNotificationSender email, IClock clock,
+    ILogger<NotificationService> logger, NotificationWorkflows workflows)
+    : INotificationService
 {
     public async Task<NotificationPage> ListForUserAsync(
         string recipientUserId, int page, int pageSize,
         CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(recipientUserId);
-        if (page < 1 || pageSize is < 1 or > 100)
-            throw new InvalidOperationException("Invalid pagination.");
+        workflows.ValidateList(recipientUserId, page, pageSize);
         var query = db.Notifications.AsNoTracking()
             .Where(item => item.RecipientUserId == recipientUserId);
         var total = await query.CountAsync(cancellationToken);
@@ -38,18 +38,16 @@ public sealed class NotificationService(
     public async Task<bool> MarkAsReadForUserAsync(
         string recipientUserId, Guid notificationId, CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(recipientUserId);
-        if (notificationId == Guid.Empty)
-            throw new ArgumentException("A notification identifier is required.", nameof(notificationId));
+        workflows.ValidateTransition(recipientUserId, notificationId);
 
         var notification = await db.Notifications.SingleOrDefaultAsync(
             item => item.Id == notificationId && item.RecipientUserId == recipientUserId,
             cancellationToken);
         if (notification is null)
             return false;
-        if (notification.ReadAt is null)
+        if (workflows.ShouldMarkAsRead(notification.ReadAt))
         {
-            notification.ReadAt = timeProvider.GetUtcNow();
+            notification.ReadAt = clock.UtcNow;
             notification.DeliveryState = NotificationDeliveryState.Read;
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -59,8 +57,8 @@ public sealed class NotificationService(
     public async Task<int> MarkAllAsReadForUserAsync(
         string recipientUserId, CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(recipientUserId);
-        var readAt = timeProvider.GetUtcNow();
+        workflows.ValidateRecipient(recipientUserId);
+        var readAt = clock.UtcNow;
         return await db.Notifications
             .Where(item => item.RecipientUserId == recipientUserId && item.ReadAt == null)
             .ExecuteUpdateAsync(updates => updates
@@ -72,10 +70,16 @@ public sealed class NotificationService(
     public async Task<bool> DeleteReadForUserAsync(
         string recipientUserId, Guid notificationId, CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(recipientUserId);
-        if (notificationId == Guid.Empty)
-            throw new ArgumentException("A notification identifier is required.", nameof(notificationId));
+        workflows.ValidateTransition(recipientUserId, notificationId);
 
+        var readAt = await db.Notifications.AsNoTracking()
+            .Where(item =>
+                item.Id == notificationId &&
+                item.RecipientUserId == recipientUserId)
+            .Select(item => item.ReadAt)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (!workflows.CanDeleteRead(readAt))
+            return false;
         var deleted = await db.Notifications
             .Where(item => item.Id == notificationId &&
                 item.RecipientUserId == recipientUserId && item.ReadAt != null)
@@ -89,23 +93,22 @@ public sealed class NotificationService(
         IReadOnlyDictionary<string, NotificationEmailContent> emailContentByRecipient,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(recipientUserIds);
-        ArgumentNullException.ThrowIfNull(emailContentByRecipient);
-        ArgumentException.ThrowIfNullOrWhiteSpace(eventType);
-        ArgumentException.ThrowIfNullOrWhiteSpace(title);
-        ArgumentException.ThrowIfNullOrWhiteSpace(message);
-        var now = timeProvider.GetUtcNow();
-        var notifications = recipientUserIds.Where(id => !string.IsNullOrWhiteSpace(id))
-            .Distinct(StringComparer.Ordinal).Select(recipient => new Notification
-            {
-                Id = Guid.NewGuid(), SocietyId = societyId, RecipientUserId = recipient,
-                EventType = eventType, RelatedInvoiceId = relatedInvoiceId,
-                RelatedPaymentId = relatedPaymentId, Title = title,
-                Message = message, Channel = NotificationChannel.InApp,
-                DeliveryState = NotificationDeliveryState.Delivered, CreatedAt = now
-            }).ToList();
+        workflows.ValidateDelivery(
+            recipientUserIds,
+            emailContentByRecipient,
+            eventType,
+            title,
+            message);
+        var notifications = workflows.CreateInApp(
+            societyId,
+            recipientUserIds,
+            eventType,
+            relatedInvoiceId,
+            relatedPaymentId,
+            title,
+            message);
         db.Notifications.AddRange(notifications);
-            await db.SaveChangesAsync(cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
         foreach (var notification in notifications)
         {
             if (!emailContentByRecipient.TryGetValue(
@@ -136,8 +139,7 @@ public sealed class NotificationService(
     public async Task<EmailDeliveryFailurePage> ListEmailFailuresAsync(
         Guid societyId, int page, int pageSize, CancellationToken cancellationToken)
     {
-        if (page < 1 || pageSize is < 1 or > 100)
-            throw new InvalidOperationException("Invalid pagination.");
+        workflows.ValidatePage(page, pageSize);
         var query = db.NotificationDeliveryFailures.AsNoTracking()
             .Where(item => item.SocietyId == societyId);
         var total = await query.CountAsync(cancellationToken);
@@ -161,13 +163,13 @@ public sealed class NotificationService(
             RecipientUserId = recipientUserId,
             EventType = eventType,
             Reason = reason,
-            OccurredAt = timeProvider.GetUtcNow()
+            OccurredAt = clock.UtcNow
         });
     }
 }
 
 public sealed class PaymentNotifications(
-    SocietyDbContext db, INotificationService notifications, TimeProvider timeProvider)
+    SocietyDbContext db, INotificationService notifications, IClock clock)
     : IPaymentNotifications
 {
     public async Task SendRecordedAsync(
@@ -176,8 +178,7 @@ public sealed class PaymentNotifications(
     {
         ArgumentNullException.ThrowIfNull(receipt);
         ArgumentNullException.ThrowIfNull(receiptPdf);
-        var today = DateOnly.FromDateTime(
-            timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
+        var today = clock.IndiaToday();
         var recipientRows = await (
             from ownership in db.Ownerships
             join resident in db.Residents on new { ownership.ResidentId, ownership.SocietyId }
@@ -197,7 +198,7 @@ public sealed class PaymentNotifications(
             }).ToList();
         if (recipients.Count == 0)
             return;
-        var paymentDate = DateOnly.ParseExact(
+        var paymentDate = CivilDate.ParseExact(
             receipt.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture)
             .ToString("dd MMMM yyyy", CultureInfo.InvariantCulture);
         var attachments = new[]

@@ -20,12 +20,15 @@ using SmartSociety.Application.Documents;
 using SmartSociety.Infrastructure.Residents;
 using SmartSociety.Infrastructure.Documents;
 using SmartSociety.Application.Auditing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Security;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Infrastructure.Persistence;
+using SmartSociety.Infrastructure;
 using SmartSociety.Infrastructure.Auditing;
 using SmartSociety.Infrastructure.Security;
 using SmartSociety.Infrastructure.Finance;
+using SmartSociety.Application.Finance;
 using SmartSociety.Application.Societies;
 using SmartSociety.Infrastructure.Societies;
 using SmartSociety.Api.Billing;
@@ -39,6 +42,7 @@ using SmartSociety.Infrastructure.Payments;
 using SmartSociety.Application.Reports;
 using SmartSociety.Infrastructure.Reports;
 using SmartSociety.Api.Reports;
+using SmartSociety.Api.Serialization;
 
 const string provisionArgument = "--provision-first-platform-admin";
 var provisionFirstAdmin = args.Contains(provisionArgument, StringComparer.Ordinal);
@@ -51,6 +55,7 @@ var builder = WebApplication.CreateBuilder(provisionFirstAdmin ? [] : args);
 builder.Configuration["Application:ContentRoot"] = builder.Environment.ContentRootPath;
 builder.Logging.ClearProviders();
 builder.Logging.AddProvider(new PrivacySafeLoggerProvider(builder.Environment.IsDevelopment()));
+builder.Services.ConfigureHttpJsonOptions(options => JsonOptions.Configure(options.SerializerOptions));
 
 var connectionString = builder.Configuration.GetConnectionString("Society");
 if (string.IsNullOrWhiteSpace(connectionString))
@@ -291,6 +296,16 @@ if (builder.Environment.IsDevelopment())
 }
 builder.Services.AddSingleton(new TokenSettings(issuer, audience, signingKey));
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<InfrastructureClock>();
+builder.Services.AddSingleton<IClock>(
+    services => services.GetRequiredService<InfrastructureClock>());
+builder.Services.AddSingleton<SocietyWorkflows>();
+builder.Services.AddSingleton<ResidentWorkflows>();
+builder.Services.AddSingleton<DocumentWorkflows>();
+builder.Services.AddSingleton<BillingWorkflows>();
+builder.Services.AddSingleton<PaymentWorkflows>();
+builder.Services.AddSingleton<ReportWorkflows>();
+builder.Services.AddSingleton<NotificationWorkflows>();
 builder.Services.AddScoped<SocietyAccessReader>();
 builder.Services.AddScoped<ISocietyAccessReader>(services => services.GetRequiredService<SocietyAccessReader>());
 builder.Services.AddScoped<ISocietyPermissionReader>(services => services.GetRequiredService<SocietyAccessReader>());
@@ -299,8 +314,14 @@ builder.Services.AddScoped<ISocietyResourcePolicy, SocietyProfilePolicy>();
 builder.Services.AddScoped<ISocietyResourcePolicy, SocietyManagementPolicy>();
 builder.Services.AddScoped<ISocietyResourcePolicy, ResidentResourcePolicy>();
 builder.Services.AddScoped<ISocietyResourcePolicy, BillingResourcePolicy>();
-builder.Services.AddScoped<IAuditWriter, AuditWriter>();
+builder.Services.AddScoped<SmartSociety.Application.Auditing.IAuditWriter, AuditWriter>();
+builder.Services.AddScoped<IFinancialTransactionStore, EfFinancialTransactionStore>();
+builder.Services.AddScoped<IUnitOfWork>(
+    services => services.GetRequiredService<IFinancialTransactionStore>());
+builder.Services.AddScoped<FinancialTransactionWorkflow>();
 builder.Services.AddScoped<FinancialTransaction>();
+builder.Services.AddScoped<IFinancialTransaction>(
+    services => services.GetRequiredService<FinancialTransaction>());
 builder.Services.AddScoped<IPenaltyCalculator, PenaltyCalculator>();
 builder.Services.AddScoped<IInvoicePaymentRequestService, InvoicePaymentRequestService>();
 builder.Services.AddScoped<ISocietyService, SocietyService>();

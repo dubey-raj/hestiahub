@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Auditing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Payments;
 using SmartSociety.Application.Billing;
 using SmartSociety.Domain.Auditing;
@@ -16,8 +17,9 @@ using SmartSociety.Infrastructure.Persistence;
 namespace SmartSociety.Infrastructure.Payments;
 
 public sealed class PaymentService(
-    SocietyDbContext db, IAuditWriter audit, IPenaltyCalculator penalties,
-    IInvoicePaymentRequestService paymentRequests, TimeProvider timeProvider)
+    SocietyDbContext db, SmartSociety.Application.Auditing.IAuditWriter audit, IPenaltyCalculator penalties,
+    IInvoicePaymentRequestService paymentRequests, IClock clock,
+    PaymentWorkflows workflows)
     : IPaymentService, IAdvanceAllocator
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -26,13 +28,13 @@ public sealed class PaymentService(
         string actorId, string traceId, Guid societyId, CreatePayment request,
         CancellationToken cancellationToken)
     {
-        ValidatePayment(request);
+        request = workflows.ValidatePayment(request);
         await LockFlatAsync(request.FlatId, cancellationToken);
         var created = await CreatePaymentAsync(actorId, traceId, societyId, request, cancellationToken);
         audit.Stage(new AuditEvent
         {
             Id = Guid.NewGuid(), SocietyId = societyId, ActorId = actorId, Action = "Record",
-            ResourceType = "Payment", ResourceId = created.Id, OccurredAt = timeProvider.GetUtcNow(),
+            ResourceType = "Payment", ResourceId = created.Id, OccurredAt = clock.UtcNow,
             Outcome = AuditOutcome.Succeeded, TraceId = traceId
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -44,12 +46,7 @@ public sealed class PaymentService(
         string actorId, string traceId, Guid societyId,
         CreateUpiPaymentReconciliation request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.RequestReference) ||
-            request.RequestReference.Trim().Length > 35)
-            throw new PaymentValidationException("The UPI payment reference is invalid.");
-        if (string.IsNullOrWhiteSpace(request.BankTransactionId) ||
-            request.BankTransactionId.Trim().Length > 200)
-            throw new PaymentValidationException("The bank transaction ID is invalid.");
+        workflows.ValidateUpiReconciliation(request);
 
         var paymentRequest = await paymentRequests.GetByReferenceAsync(
             societyId, request.RequestReference.Trim(), cancellationToken);
@@ -65,7 +62,7 @@ public sealed class PaymentService(
         var payment = new CreatePayment(
             paymentRequest.FlatId, request.Amount, request.StatementDate, "UPI",
             paymentRequest.Reference, request.BankTransactionId.Trim());
-        ValidatePayment(payment);
+        payment = workflows.ValidatePayment(payment);
         var created = await CreatePaymentAsync(
             actorId, traceId, societyId, payment, cancellationToken, paymentRequest.InvoiceId);
         await db.SaveChangesAsync(cancellationToken);
@@ -77,14 +74,14 @@ public sealed class PaymentService(
         if (currentRequest is not null)
         {
             currentRequest.IsCurrent = false;
-            currentRequest.SupersededAt = timeProvider.GetUtcNow();
+            currentRequest.SupersededAt = clock.UtcNow;
         }
         await db.SaveChangesAsync(cancellationToken);
         audit.Stage(new AuditEvent
         {
             Id = Guid.NewGuid(), SocietyId = societyId, ActorId = actorId,
             Action = "ReconcileUPI", ResourceType = "Payment", ResourceId = created.Id,
-            OccurredAt = timeProvider.GetUtcNow(), Outcome = AuditOutcome.Succeeded,
+            OccurredAt = clock.UtcNow, Outcome = AuditOutcome.Succeeded,
             TraceId = traceId
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -94,7 +91,7 @@ public sealed class PaymentService(
             societyId, paymentRequest.InvoiceId, IndiaToday(), cancellationToken);
         return new UpiPaymentReconciliationRecord(
             created.Id, paymentRequest.InvoiceId, paymentRequest.Reference,
-            payment.ExternalReference!, Money(request.Amount), Money(invoiceOutstanding),
+            payment.ExternalReference!, workflows.Money(request.Amount), workflows.Money(invoiceOutstanding),
             record.Advance, actorId);
     }
 
@@ -102,9 +99,8 @@ public sealed class PaymentService(
         string userId, IReadOnlyList<string> roles, Guid societyId, int page, int pageSize,
         CancellationToken cancellationToken)
     {
-        ValidatePage(page, pageSize);
-        var privileged = roles.Contains(SocietyRoleNames.SocietyAdministrator) ||
-            roles.Contains(SocietyRoleNames.Treasurer);
+        workflows.ValidatePage(page, pageSize);
+        var privileged = workflows.IsPrivileged(roles);
         var query =
             from payment in db.Payments.AsNoTracking()
             join flat in db.Flats.AsNoTracking()
@@ -130,8 +126,7 @@ public sealed class PaymentService(
         var total = await query.CountAsync(cancellationToken);
         var source = await query.OrderByDescending(item => item.payment.PaymentDate)
             .ThenByDescending(item => item.payment.CreatedAt).ThenBy(item => item.payment.Id)
-            .Skip(((long)page - 1 > int.MaxValue ? throw new PaymentValidationException(
-                "The requested page is too large.") : (page - 1) * pageSize))
+            .Skip(workflows.CheckedOffset(page, pageSize))
             .Take(pageSize).Select(item => new
             {
                 item.payment.Id, item.payment.FlatId, FlatIdentifier = item.flat.Identifier,
@@ -166,8 +161,8 @@ public sealed class PaymentService(
             .Where(item => item.SocietyId == societyId && item.FlatId == flatId)
             .Select(item => item.Amount).SingleOrDefaultAsync(cancellationToken);
         return new FlatBalanceRecord(
-            flatId, flat, Money(originalOutstanding), Money(penalty.Due), Money(penalty.Tax),
-            Money(outstanding), Money(advance));
+            flatId, flat, workflows.Money(originalOutstanding), workflows.Money(penalty.Due), workflows.Money(penalty.Tax),
+            workflows.Money(outstanding), workflows.Money(advance));
     }
 
     public async Task<byte[]?> GetReceiptAsync(
@@ -253,7 +248,7 @@ public sealed class PaymentService(
                 invoiceId,
                 $"{billingPeriod} : {invoiceId:D}",
                 allocationsByInvoice.GetValueOrDefault(invoiceId, "0.00"),
-                Money(penaltiesByInvoice.GetValueOrDefault(invoiceId)));
+                workflows.Money(penaltiesByInvoice.GetValueOrDefault(invoiceId)));
         }).ToList();
         return new PaymentReceiptDetail(
             payment.Id, payment.FlatId, society.Name, society.Address, flatIdentifier, ownerNames,
@@ -268,15 +263,15 @@ public sealed class PaymentService(
         string actorId, string traceId, Guid societyId, CreateFinancialAdjustment request,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 1000)
-            throw new PaymentValidationException("A reason of at most 1000 characters is required.");
+        workflows.ValidateAdjustment(request);
         var payment = await db.Payments.SingleOrDefaultAsync(item =>
             item.Id == request.OriginalPaymentId && item.SocietyId == societyId, cancellationToken);
         if (payment is null)
             throw new PaymentValidationException("The original payment does not belong to this society.");
         if (payment.Status != PaymentStatus.Recorded)
             throw new PaymentValidationException("The payment has already been corrected.");
-        ValidateReplacement(request.Replacement, payment.FlatId);
+        if (request.Replacement is not null)
+            workflows.ParseReplacement(request.Replacement, payment.FlatId);
         await LockFlatAsync(payment.FlatId, cancellationToken);
         if (await db.FinancialAdjustments.AnyAsync(item =>
                 item.SocietyId == societyId && item.OriginalPaymentId == payment.Id, cancellationToken))
@@ -292,7 +287,7 @@ public sealed class PaymentService(
             OriginalPaymentId = payment.Id, Reason = request.Reason.Trim(),
             OriginalSnapshot = JsonSerializer.Serialize(originalSnapshot, JsonOptions),
             CorrectionSnapshot = JsonSerializer.Serialize<object?>(null, JsonOptions),
-            CreatedAt = timeProvider.GetUtcNow(), CreatedBy = actorId
+            CreatedAt = clock.UtcNow, CreatedBy = actorId
         };
         db.FinancialAdjustments.Add(adjustment);
         db.FinancialAdjustmentAllocations.AddRange(originalAllocations.Select(allocation =>
@@ -334,7 +329,8 @@ public sealed class PaymentService(
         FinancialPaymentSnapshot? replacementSnapshot = null;
         if (request.Replacement is not null)
         {
-            var correction = ToCreatePayment(request.Replacement);
+            var correction = workflows.ParseReplacement(
+                request.Replacement, payment.FlatId);
             replacement = await CreatePaymentAsync(
                 actorId, traceId, societyId, correction, cancellationToken);
             adjustment.ReplacementPaymentId = replacement.Id;
@@ -360,7 +356,7 @@ public sealed class PaymentService(
         string userId, IReadOnlyList<string> roles, Guid societyId, int page, int pageSize,
         CancellationToken cancellationToken)
     {
-        ValidatePage(page, pageSize);
+        workflows.ValidatePage(page, pageSize);
         var adjustments = await db.FinancialAdjustments.AsNoTracking()
             .Where(item => item.SocietyId == societyId)
             .OrderByDescending(item => item.CreatedAt).ThenBy(item => item.Id)
@@ -389,7 +385,7 @@ public sealed class PaymentService(
         {
             Id = Guid.NewGuid(), SocietyId = societyId, ActorId = actorId,
             Action = "ApplyAdvance", ResourceType = "Invoice", ResourceId = invoiceId,
-            OccurredAt = timeProvider.GetUtcNow(), Outcome = AuditOutcome.Succeeded, TraceId = traceId
+            OccurredAt = clock.UtcNow, Outcome = AuditOutcome.Succeeded, TraceId = traceId
         });
     }
 
@@ -417,7 +413,7 @@ public sealed class PaymentService(
             PaymentDate = request.PaymentDate, Amount = request.Amount, Currency = "INR",
             Mode = request.Mode.Trim(), PayerReference = request.PayerReference.Trim(),
             ExternalReference = externalReference, Status = PaymentStatus.Recorded,
-            CreatedAt = timeProvider.GetUtcNow(), CreatedBy = actorId
+            CreatedAt = clock.UtcNow, CreatedBy = actorId
         };
         db.Payments.Add(payment);
         var remaining = await AllocateAsync(
@@ -427,13 +423,13 @@ public sealed class PaymentService(
         {
             var balance = await GetOrCreateAdvanceAsync(societyId, request.FlatId, cancellationToken);
             balance.Amount += remaining;
-            balance.UpdatedAt = timeProvider.GetUtcNow();
+            balance.UpdatedAt = clock.UtcNow;
             db.AdvanceMovements.Add(new AdvanceMovement
             {
                 Id = Guid.NewGuid(), SocietyId = societyId, FlatId = request.FlatId,
                 SourcePaymentId = payment.Id, Kind = AdvanceMovementKind.Credit,
                 Amount = remaining, RunningBalance = balance.Amount,
-                CreatedAt = timeProvider.GetUtcNow(), CreatedBy = actorId
+                CreatedAt = clock.UtcNow, CreatedBy = actorId
             });
         }
         return payment;
@@ -507,31 +503,17 @@ public sealed class PaymentService(
                 var outstanding = lineOutstanding + taxOutstanding;
                 if (outstanding <= 0)
                     continue;
-                var amount = decimal.Min(remaining, outstanding);
-                decimal taxAmount;
-                decimal lineAmount;
-                if (amount == outstanding)
-                {
-                    lineAmount = lineOutstanding;
-                    taxAmount = taxOutstanding;
-                }
-                else
-                {
-                    taxAmount = RoundMoney(amount * taxOutstanding / outstanding);
-                    taxAmount = decimal.Min(taxAmount, taxOutstanding);
-                    lineAmount = amount - taxAmount;
-                    if (lineAmount > lineOutstanding)
-                    {
-                        lineAmount = lineOutstanding;
-                        taxAmount = amount - lineAmount;
-                    }
-                }
+                var split = workflows.SplitAllocation(
+                    remaining, lineOutstanding, taxOutstanding);
+                var amount = split.Total;
+                var taxAmount = split.Tax;
+                var lineAmount = split.Line;
                 var allocation = new PaymentAllocation
                 {
                     Id = Guid.NewGuid(), SocietyId = payment.SocietyId, FlatId = payment.FlatId,
                     PaymentId = payment.Id, InvoiceId = invoice.Id, InvoiceLineId = line.Item.Id,
                     LineAmount = lineAmount, TaxAmount = taxAmount, Amount = amount,
-                    Source = source, CreatedAt = timeProvider.GetUtcNow()
+                    Source = source, CreatedAt = clock.UtcNow
                 };
                 db.PaymentAllocations.Add(allocation);
                 ledger.Allocations[line.Item.Id] =
@@ -542,7 +524,7 @@ public sealed class PaymentService(
                 if (source == PaymentAllocationSource.Advance)
                 {
                     balance!.Amount -= amount;
-                    balance.UpdatedAt = timeProvider.GetUtcNow();
+                    balance.UpdatedAt = clock.UtcNow;
                     if (balance.Amount < 0)
                         throw new InvalidOperationException("Advance allocation exceeded its balance.");
                     db.AdvanceMovements.Add(new AdvanceMovement
@@ -551,7 +533,7 @@ public sealed class PaymentService(
                         SourcePaymentId = payment.Id, InvoiceId = invoice.Id,
                         PaymentAllocationId = allocation.Id, Kind = AdvanceMovementKind.Consumption,
                         Amount = -amount, RunningBalance = balance.Amount,
-                        CreatedAt = timeProvider.GetUtcNow(), CreatedBy = actorId
+                        CreatedAt = clock.UtcNow, CreatedBy = actorId
                     });
                 }
             }
@@ -607,12 +589,12 @@ public sealed class PaymentService(
                 line.Item.Amount + line.Item.TaxAmount -
                 ledger.Allocations.GetValueOrDefault(line.Item.Id).Line -
                 ledger.Allocations.GetValueOrDefault(line.Item.Id).Tax);
-            invoice.Status = outstanding <= 0 ? InvoiceStatus.Paid :
-                outstanding < invoice.Total ? InvoiceStatus.PartiallyPaid : InvoiceStatus.Issued;
+            invoice.Status = workflows.DetermineInvoiceStatus(
+                outstanding, invoice.Total);
         }
     }
 
-    private static void SetInvoiceStatus(Invoice invoice, Ledger ledger)
+    private void SetInvoiceStatus(Invoice invoice, Ledger ledger)
     {
         if (invoice.Status == InvoiceStatus.Cancelled)
             return;
@@ -620,8 +602,8 @@ public sealed class PaymentService(
             line.Item.Amount + line.Item.TaxAmount -
             ledger.Allocations.GetValueOrDefault(line.Item.Id).Line -
             ledger.Allocations.GetValueOrDefault(line.Item.Id).Tax);
-        invoice.Status = outstanding <= 0 ? InvoiceStatus.Paid :
-            outstanding < invoice.Total ? InvoiceStatus.PartiallyPaid : InvoiceStatus.Issued;
+        invoice.Status = workflows.DetermineInvoiceStatus(
+            outstanding, invoice.Total);
     }
 
     private async Task<PaymentRecord> ToRecordAsync(
@@ -646,11 +628,11 @@ public sealed class PaymentService(
             .SumAsync(item => item.Amount + item.TaxAmount, cancellationToken);
         return new PaymentRecord(
             payment.Id, payment.FlatId, payment.PaymentDate.ToString("yyyy-MM-dd"),
-            Money(payment.Amount), Money(initialAdvance),
-            Money(penaltySettled),
+            workflows.Money(payment.Amount), workflows.Money(initialAdvance),
+            workflows.Money(penaltySettled),
             allocations.Select(item =>
-                new PaymentAllocationRecord(item.InvoiceId, Money(item.Amount))).ToList(),
-            Money(resultingBalance), payment.Currency);
+                new PaymentAllocationRecord(item.InvoiceId, workflows.Money(item.Amount))).ToList(),
+            workflows.Money(resultingBalance), payment.Currency);
     }
 
     private async Task<FinancialPaymentSnapshot> SnapshotAsync(
@@ -675,7 +657,7 @@ public sealed class PaymentService(
         balance = new AdvanceBalance
         {
             Id = Guid.NewGuid(), SocietyId = societyId, FlatId = flatId,
-            Amount = 0, UpdatedAt = timeProvider.GetUtcNow()
+            Amount = 0, UpdatedAt = clock.UtcNow
         };
         db.AdvanceBalances.Add(balance);
         return balance;
@@ -686,7 +668,7 @@ public sealed class PaymentService(
         await OutstandingForFlatAsync(societyId, flatId, IndiaToday(), cancellationToken);
 
     private async Task<decimal> OutstandingForFlatAsync(
-        Guid societyId, Guid flatId, DateOnly asOfDate, CancellationToken cancellationToken)
+        Guid societyId, Guid flatId, CivilDate asOfDate, CancellationToken cancellationToken)
     {
         var ids = await db.Invoices.AsNoTracking().Where(item =>
                 item.SocietyId == societyId && item.FlatId == flatId &&
@@ -703,7 +685,7 @@ public sealed class PaymentService(
     }
 
     private async Task<(decimal Due, decimal Tax)> PenaltyDueForFlatAsync(
-        Guid societyId, Guid flatId, DateOnly asOfDate, CancellationToken cancellationToken)
+        Guid societyId, Guid flatId, CivilDate asOfDate, CancellationToken cancellationToken)
     {
         var ids = await db.Invoices.AsNoTracking().Where(item =>
                 item.SocietyId == societyId && item.FlatId == flatId &&
@@ -736,7 +718,7 @@ public sealed class PaymentService(
     }
 
     private async Task<decimal> InvoiceOutstandingAsync(
-        Guid societyId, Guid invoiceId, DateOnly asOfDate, CancellationToken cancellationToken)
+        Guid societyId, Guid invoiceId, CivilDate asOfDate, CancellationToken cancellationToken)
     {
         var original = await db.InvoiceLines.AsNoTracking()
             .Where(item => item.SocietyId == societyId && item.InvoiceId == invoiceId)
@@ -752,8 +734,7 @@ public sealed class PaymentService(
         return decimal.Max(0, original - allocations - reversals) + penalty.Due;
     }
 
-    private DateOnly IndiaToday() =>
-        DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
+    private CivilDate IndiaToday() => clock.IndiaToday();
 
     private async Task LockFlatAsync(Guid flatId, CancellationToken cancellationToken)
     {
@@ -769,63 +750,6 @@ public sealed class PaymentService(
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken);
     }
-
-    private static CreatePayment ToCreatePayment(PaymentCorrection correction) =>
-        new(correction.FlatId, ParseMoney(correction.Amount), ParseDate(correction.PaymentDate),
-            correction.Mode, correction.PayerReference, correction.ExternalReference);
-
-    private static void ValidateReplacement(PaymentCorrection? replacement, Guid flatId)
-    {
-        if (replacement is null)
-            return;
-        if (replacement.FlatId != flatId)
-            throw new PaymentValidationException("A replacement payment must use the original flat.");
-        ValidatePayment(ToCreatePayment(replacement));
-    }
-
-    private static void ValidatePayment(CreatePayment request)
-    {
-        if (request.FlatId == Guid.Empty || request.Amount <= 0 ||
-            decimal.Round(request.Amount, 2) != request.Amount)
-            throw new PaymentValidationException("Amount must be a positive value with two decimal places.");
-        if (string.IsNullOrWhiteSpace(request.Mode) || request.Mode.Trim().Length > 50)
-            throw new PaymentValidationException("Payment mode is invalid.");
-        if (string.IsNullOrWhiteSpace(request.PayerReference) ||
-            request.PayerReference.Trim().Length > 200)
-            throw new PaymentValidationException("Payer reference is invalid.");
-        if (request.ExternalReference is not null &&
-            (string.IsNullOrWhiteSpace(request.ExternalReference) ||
-             request.ExternalReference.Trim().Length > 200))
-            throw new PaymentValidationException("External reference is invalid.");
-    }
-
-    private static decimal ParseMoney(string value)
-    {
-        if (!decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
-            throw new PaymentValidationException("Amount must be a decimal string.");
-        return parsed;
-    }
-
-    private static DateOnly ParseDate(string value)
-    {
-        if (!DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var parsed))
-            throw new PaymentValidationException("Payment date must use YYYY-MM-DD.");
-        return parsed;
-    }
-
-    private static void ValidatePage(int page, int pageSize)
-    {
-        if (page < 1 || pageSize is < 1 or > 100 ||
-            ((long)page - 1) * pageSize > int.MaxValue)
-            throw new PaymentValidationException("Invalid pagination.");
-    }
-
-    private static decimal RoundMoney(decimal amount) =>
-        decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
-
-    private static string Money(decimal amount) =>
-        amount.ToString("0.00", CultureInfo.InvariantCulture);
 
     private readonly record struct LedgerLine(InvoiceLine Item);
     private readonly record struct LedgerAmount(decimal Line, decimal Tax);
@@ -1015,10 +939,13 @@ public static class ReceiptPdfSerializer
     }
 
     private static string FormatDate(string value) =>
-        DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+        CivilDate.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
             DateTimeStyles.None, out var date)
             ? date.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)
             : value;
 
     private static readonly float[] AllocationColumnWidths = [261.5f, 87.17f, 174.33f];
 }
+
+
+

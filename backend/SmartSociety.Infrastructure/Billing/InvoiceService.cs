@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Auditing;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Domain.Residents;
@@ -15,9 +16,9 @@ using SmartSociety.Infrastructure.Persistence;
 namespace SmartSociety.Infrastructure.Billing;
 
 public sealed class InvoiceService(
-    SocietyDbContext db, IAuditWriter audit, IAdvanceAllocator advanceAllocator,
+    SocietyDbContext db, SmartSociety.Application.Auditing.IAuditWriter audit, IAdvanceAllocator advanceAllocator,
     IPenaltyCalculator penalties, IInvoicePaymentRequestService paymentRequests,
-    TimeProvider timeProvider)
+    IClock clock, BillingWorkflows workflows)
     : IInvoiceService
 {
     public Task<CollectionPage<ChargeRuleRecord>> ListChargeRulesAsync(
@@ -32,23 +33,11 @@ public sealed class InvoiceService(
         string actorId, string traceId, Guid societyId, CreateChargeRule request,
         CancellationToken cancellationToken)
     {
-        ValidateText(request.Name, 100, "Name");
-        ValidateText(request.Category, 100, "Category");
-        ValidateText(request.InvoiceGroup, 100, "Invoice group");
-        if (!Enum.TryParse<ChargeBasis>(request.Basis, true, out var basis) || !Enum.IsDefined(basis))
-            throw new BillingValidationException("Basis must be Fixed or Area.");
-        if (!Enum.TryParse<ChargeApplicability>(request.Applicability, true, out var applicability) ||
-            !Enum.IsDefined(applicability))
-            throw new BillingValidationException("The charge applicability is invalid.");
-        if (!Enum.TryParse<ChargeQuantitySource>(request.QuantitySource, true, out var quantitySource) ||
-            !Enum.IsDefined(quantitySource))
-            throw new BillingValidationException("The quantity source is invalid.");
-        if (request.Rate < 0 || decimal.Round(request.Rate, 4) != request.Rate)
-            throw new BillingValidationException("Rate must be a non-negative value with at most 4 decimals.");
-        if (request.TaxRate is < 0 or > 100 || decimal.Round(request.TaxRate, 4) != request.TaxRate)
-            throw new BillingValidationException("Tax rate must be between 0 and 100 with at most 4 decimals.");
-        if (request.EffectiveUntil is not null && request.EffectiveUntil < request.EffectiveFrom)
-            throw new BillingValidationException("Effective until cannot precede effective from.");
+        var validated = workflows.ValidateChargeRule(request);
+        request = validated.Input;
+        var basis = validated.Basis;
+        var applicability = validated.Applicability;
+        var quantitySource = validated.QuantitySource;
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await LockAsync($"charge-rules:{societyId:D}", cancellationToken);
@@ -57,8 +46,8 @@ public sealed class InvoiceService(
             throw new BillingValidationException("The flat does not belong to this society.");
         if (await db.ChargeRules.AnyAsync(item =>
                 item.SocietyId == societyId && item.Category == request.Category.Trim() &&
-                item.FlatId == request.FlatId && item.EffectiveFrom <= (request.EffectiveUntil ?? DateOnly.MaxValue) &&
-                (item.EffectiveUntil ?? DateOnly.MaxValue) >= request.EffectiveFrom, cancellationToken))
+                item.FlatId == request.FlatId && item.EffectiveFrom <= (request.EffectiveUntil ?? CivilDate.MaxValue) &&
+                (item.EffectiveUntil ?? CivilDate.MaxValue) >= request.EffectiveFrom, cancellationToken))
             throw new BillingValidationException("An overlapping effective rule exists for this category.");
 
         var item = new ChargeRule
@@ -69,7 +58,7 @@ public sealed class InvoiceService(
             EffectiveUntil = request.EffectiveUntil, Version = 1,
             InvoiceGroup = request.InvoiceGroup.Trim(), Applicability = applicability,
             QuantitySource = quantitySource,
-            CreatedAt = timeProvider.GetUtcNow(), CreatedBy = actorId
+            CreatedAt = clock.UtcNow, CreatedBy = actorId
         };
         db.ChargeRules.Add(item);
         await StageAndSave(actorId, traceId, "Create", "ChargeRule", societyId, item.Id, cancellationToken);
@@ -90,11 +79,7 @@ public sealed class InvoiceService(
         string actorId, string traceId, Guid societyId, CreateBillingCycle request,
         CancellationToken cancellationToken)
     {
-        ValidateText(request.Name, 100, "Name");
-        if (request.EndDate < request.StartDate)
-            throw new BillingValidationException("Cycle end date cannot precede its start date.");
-        if (request.DueDate < request.EndDate)
-            throw new BillingValidationException("Cycle due date cannot precede its end date.");
+        request = workflows.ValidateBillingCycle(request);
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await LockAsync($"billing-cycles:{societyId:D}", cancellationToken);
@@ -108,7 +93,7 @@ public sealed class InvoiceService(
         {
             Id = Guid.NewGuid(), SocietyId = societyId, Name = request.Name.Trim(),
             StartDate = request.StartDate, EndDate = request.EndDate, DueDate = request.DueDate,
-            CreatedAt = timeProvider.GetUtcNow(), CreatedBy = actorId
+            CreatedAt = clock.UtcNow, CreatedBy = actorId
         };
         db.BillingCycles.Add(item);
         await StageAndSave(actorId, traceId, "Create", "BillingCycle", societyId, item.Id, cancellationToken);
@@ -168,7 +153,8 @@ public sealed class InvoiceService(
         var penalty = await penalties.ProjectAsync(societyId, invoice.Id, IndiaToday(), cancellationToken);
         var originalOutstanding = await OriginalOutstandingAsync(
             societyId, invoice.Id, cancellationToken);
-        var displayStatus = DisplayStatus(invoice.Status, originalOutstanding, penalty.Due);
+        var displayStatus = workflows.DisplayStatus(
+            invoice.Status, originalOutstanding, penalty.Due);
         return new InvoiceDetail(
             invoice.Id, invoice.FlatId, flat, ownerNames, society.Name, society.Address,
             invoice.CycleId, cycle.Name, cycle.StartDate, cycle.EndDate, invoice.IssueDate,
@@ -183,9 +169,8 @@ public sealed class InvoiceService(
         string userId, IReadOnlyList<string> roles, Guid societyId, InvoiceListFilter filter,
         CancellationToken cancellationToken)
     {
-        ValidatePage(filter.Page, filter.PageSize);
-        var privileged = roles.Contains(SocietyRoleNames.SocietyAdministrator) ||
-            roles.Contains(SocietyRoleNames.Treasurer);
+        workflows.ValidateFilter(filter);
+        var privileged = workflows.IsPrivileged(roles);
         var query =
             from invoice in db.Invoices.AsNoTracking()
             join flat in db.Flats.AsNoTracking()
@@ -204,12 +189,7 @@ public sealed class InvoiceService(
             query = query.Where(item => item.invoice.InvoiceGroup == filter.InvoiceGroup);
         if (filter.IssueMonth is not null || filter.IssueYear is not null)
         {
-            var year = filter.IssueYear ?? filter.FromDate.Year;
-            var month = filter.IssueMonth ?? 1;
-            if (month is < 1 or > 12)
-                throw new BillingValidationException("The invoice month filter is invalid.");
-            var start = new DateOnly(year, month, 1);
-            var end = start.AddMonths(1);
+            var (start, end) = workflows.InvoiceIssuePeriod(filter);
             query = query.Where(item =>
                 item.invoice.IssueDate >= start && item.invoice.IssueDate < end);
         }
@@ -219,8 +199,7 @@ public sealed class InvoiceService(
         }
         if (!string.IsNullOrWhiteSpace(filter.Status))
         {
-            if (!Enum.TryParse<InvoiceStatus>(filter.Status, true, out var status) || !Enum.IsDefined(status))
-                throw new BillingValidationException("The invoice status filter is invalid.");
+            var status = workflows.ParseInvoiceStatus(filter.Status);
             query = query.Where(item => item.invoice.Status == status);
         }
         if (!privileged)
@@ -251,7 +230,8 @@ public sealed class InvoiceService(
             items.Add(new InvoiceSummary(
                 item.invoice.Id, item.invoice.FlatId, item.flat.Identifier, item.cycle.Id, item.cycle.Name,
                 item.invoice.IssueDate, item.invoice.DueDate,
-                DisplayStatus(item.invoice.Status, originalOutstanding, penalty.Due),
+                workflows.DisplayStatus(
+                    item.invoice.Status, originalOutstanding, penalty.Due),
                 item.invoice.Total, originalOutstanding, penalty.Due,
                 originalOutstanding + penalty.Due, item.invoice.Currency,
                 item.invoice.InvoiceGroup, penalty));
@@ -264,10 +244,7 @@ public sealed class InvoiceService(
         IReadOnlyList<Guid> flatIds,
         CancellationToken cancellationToken)
     {
-        ValidateText(invoiceGroup, 100, "Invoice group");
-        if (flatIds.Count is 0 or > 100 || flatIds.Contains(Guid.Empty))
-            throw new BillingValidationException("Provide between 1 and 100 flat identifiers.");
-        invoiceGroup = invoiceGroup.Trim();
+        invoiceGroup = workflows.ValidateGeneration(invoiceGroup, flatIds);
         var requested = flatIds.Distinct().ToList();
         var cycle = await db.BillingCycles.SingleOrDefaultAsync(
             item => item.Id == cycleId && item.SocietyId == societyId, cancellationToken);
@@ -296,7 +273,7 @@ public sealed class InvoiceService(
                 audit.Stage(new AuditEvent
                 {
                     Id = Guid.NewGuid(), SocietyId = societyId, ActorId = actorId, Action = "IssueSkipped",
-                    ResourceType = "Invoice", ResourceId = existing.Id, OccurredAt = timeProvider.GetUtcNow(),
+                    ResourceType = "Invoice", ResourceId = existing.Id, OccurredAt = clock.UtcNow,
                     Outcome = AuditOutcome.Allowed, TraceId = traceId
                 });
                 results.Add(new InvoiceGenerationItem(
@@ -318,7 +295,7 @@ public sealed class InvoiceService(
                 Id = Guid.NewGuid(), SocietyId = societyId, FlatId = flatId, CycleId = cycleId,
                 IssueDate = today, DueDate = cycle.DueDate, Status = InvoiceStatus.Issued,
                 Currency = "INR", InvoiceGroup = invoiceGroup,
-                CreatedAt = timeProvider.GetUtcNow(), CreatedBy = actorId
+                CreatedAt = clock.UtcNow, CreatedBy = actorId
             };
             var lines = new List<InvoiceLine>();
             foreach (var rule in applicable)
@@ -326,8 +303,8 @@ public sealed class InvoiceService(
                 var quantity = await QuantityAsync(rule, flat, cycle, societyId, cancellationToken);
                 if (quantity <= 0)
                     continue;
-                var amount = RoundCurrency(quantity * rule.Rate);
-                var tax = RoundCurrency(amount * rule.TaxRate / 100m);
+                var (amount, tax) = workflows.CalculateLine(
+                    quantity, rule.Rate, rule.TaxRate);
                 var lineBasis = rule.QuantitySource == ChargeQuantitySource.FlatArea
                     ? ChargeBasis.Area
                     : ChargeBasis.Fixed;
@@ -395,11 +372,6 @@ public sealed class InvoiceService(
                 item.EffectiveFrom <= cycle.StartDate &&
                 (item.EffectiveUntil == null || item.EffectiveUntil >= cycle.EndDate))
             .ToListAsync(cancellationToken);
-        var specificCategories = rules.Where(item => item.FlatId == flatId)
-            .Select(item => item.Category).ToHashSet(StringComparer.Ordinal);
-        rules = rules.Where(item => item.FlatId == flatId ||
-            !specificCategories.Contains(item.Category)).ToList();
-
         var flat = await db.Flats.AsNoTracking().SingleAsync(
             item => item.Id == flatId && item.SocietyId == societyId, cancellationToken);
         var occupancies = await db.Occupancies.AsNoTracking()
@@ -409,32 +381,20 @@ public sealed class InvoiceService(
             .Select(item => item.OccupantType)
             .ToListAsync(cancellationToken);
 
-        return rules.Where(rule =>
-            rule.Applicability == ChargeApplicability.All ||
-            rule.Applicability == ChargeApplicability.OwnerOccupied &&
-                occupancies.Any(type => type.Equals("Owner", StringComparison.OrdinalIgnoreCase)) ||
-            rule.Applicability == ChargeApplicability.TenantOccupied &&
-                occupancies.Any(type => type.Equals("Tenant", StringComparison.OrdinalIgnoreCase)) ||
-            rule.Applicability == ChargeApplicability.Vacant &&
-                flat.OccupancyStatus == FlatOccupancyStatus.Vacant &&
-                occupancies.Count == 0 ||
-            rule.Applicability == ChargeApplicability.SharedParking &&
-                flat.UsesSharedParking
-        ).ToList();
+        return workflows.ApplicableRules(
+            rules, flatId, flat, occupancies).ToList();
     }
 
     private async Task<decimal> QuantityAsync(
         ChargeRule rule, Flat flat, BillingCycle cycle, Guid societyId,
         CancellationToken cancellationToken) =>
-        rule.QuantitySource switch
-        {
-            ChargeQuantitySource.Fixed => 1m,
-            ChargeQuantitySource.FlatArea => flat.Area,
-            ChargeQuantitySource.ParkingAllocation => flat.ParkingCount,
-            ChargeQuantitySource.ResidentCount => await ResidentCountAsync(
-                societyId, flat.Id, cycle, cancellationToken),
-            _ => rule.Basis == ChargeBasis.Fixed ? 1m : flat.Area
-        };
+        workflows.Quantity(
+            rule,
+            flat,
+            rule.QuantitySource == ChargeQuantitySource.ResidentCount
+                ? await ResidentCountAsync(
+                    societyId, flat.Id, cycle, cancellationToken)
+                : 0);
 
     private async Task<decimal> ResidentCountAsync(
         Guid societyId, Guid flatId, BillingCycle cycle, CancellationToken cancellationToken)
@@ -476,7 +436,7 @@ public sealed class InvoiceService(
         audit.Stage(new AuditEvent
         {
             Id = Guid.NewGuid(), SocietyId = societyId, ActorId = actorId, Action = action,
-            ResourceType = resourceType, ResourceId = resourceId, OccurredAt = timeProvider.GetUtcNow(),
+            ResourceType = resourceType, ResourceId = resourceId, OccurredAt = clock.UtcNow,
             Outcome = AuditOutcome.Succeeded, TraceId = traceId
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -486,15 +446,14 @@ public sealed class InvoiceService(
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken);
 
-    private DateOnly IndiaToday() =>
-        DateOnly.FromDateTime(timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime);
+    private CivilDate IndiaToday() => clock.IndiaToday();
 
     private AuditEvent AuditFailure(
         string actorId, string traceId, Guid societyId, string resourceType, Guid resourceId) => new()
         {
             Id = Guid.NewGuid(), SocietyId = societyId,
             ActorId = actorId, Action = "IssueFailed", ResourceType = resourceType,
-            ResourceId = resourceId, OccurredAt = timeProvider.GetUtcNow(),
+            ResourceId = resourceId, OccurredAt = clock.UtcNow,
             Outcome = AuditOutcome.Failed, TraceId = traceId
         };
 
@@ -503,43 +462,13 @@ public sealed class InvoiceService(
         item.EffectiveFrom, item.EffectiveUntil, item.FlatId, item.Version,
         item.InvoiceGroup, item.Applicability.ToString(), item.QuantitySource.ToString());
 
-    private static decimal RoundCurrency(decimal value) =>
-        decimal.Round(value, 2, MidpointRounding.AwayFromZero);
-
-    private static string DisplayStatus(
-        InvoiceStatus stored, decimal originalOutstanding, decimal penaltyDue)
-    {
-        if (stored == InvoiceStatus.Cancelled)
-            return stored.ToString();
-        return originalOutstanding <= 0 && penaltyDue <= 0
-            ? InvoiceStatus.Paid.ToString()
-            : originalOutstanding <= 0 || stored == InvoiceStatus.PartiallyPaid
-                ? InvoiceStatus.PartiallyPaid.ToString()
-                : InvoiceStatus.Issued.ToString();
-    }
-
-    private static async Task<CollectionPage<T>> PageAsync<T>(
+    private async Task<CollectionPage<T>> PageAsync<T>(
         IQueryable<T> query, int page, int pageSize, CancellationToken cancellationToken)
     {
-        ValidatePage(page, pageSize);
-        var offset = ((long)page - 1) * pageSize;
-        if (offset > int.MaxValue)
-            throw new BillingValidationException("The requested page is too large.");
+        var offset = workflows.CheckedOffset(page, pageSize);
         var total = await query.CountAsync(cancellationToken);
-        var items = await query.Skip((int)offset).Take(pageSize).ToListAsync(cancellationToken);
+        var items = await query.Skip(offset).Take(pageSize).ToListAsync(cancellationToken);
         return new CollectionPage<T>(items, page, pageSize, total);
-    }
-
-    private static void ValidatePage(int page, int pageSize)
-    {
-        if (page < 1 || pageSize is < 1 or > 100)
-            throw new BillingValidationException("Invalid pagination.");
-    }
-
-    private static void ValidateText(string value, int maximum, string name)
-    {
-        if (string.IsNullOrWhiteSpace(value) || value.Trim().Length > maximum)
-            throw new BillingValidationException($"{name} is invalid.");
     }
 }
 
@@ -790,7 +719,7 @@ public static class InvoicePdfSerializer
         }
     }
 
-    private static string FormatDate(DateOnly date) =>
+    private static string FormatDate(CivilDate date) =>
         date.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
 
     private static readonly float[] ChargeColumnWidths = [87.17f, 87.17f, 87.17f, 87.17f, 87.17f, 87.15f];
@@ -798,3 +727,4 @@ public static class InvoicePdfSerializer
     private static void Write(Stream stream, string value) =>
         stream.Write(Encoding.ASCII.GetBytes(value));
 }
+
