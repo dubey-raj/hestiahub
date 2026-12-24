@@ -7,7 +7,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using QRCoder;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Finance;
 using SmartSociety.Application.Infrastructure;
+using SmartSociety.Application.Payments;
 using SmartSociety.Application.Stores;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Billing;
@@ -27,6 +29,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
         private readonly IClock _clock;
         private readonly BillingWorkflows _workflows;
         private readonly string _recipientVpa;
+        private IAdvanceAllocator? _advanceAllocator;
 
         public BillingStore(
             DatabaseScope database,
@@ -42,6 +45,11 @@ namespace SmartSocietynet48.Infrastructure.Billing
             _recipientVpa = recipientVpa;
         }
 
+        public void SetAdvanceAllocator(IAdvanceAllocator advanceAllocator)
+        {
+            _advanceAllocator = advanceAllocator ?? throw new ArgumentNullException(nameof(advanceAllocator));
+        }
+
         public async Task<IReadOnlyList<ChargeRule>> ListChargeRulesAsync(
             Guid societyId, CancellationToken cancellationToken)
         {
@@ -49,7 +57,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
                 @"SELECT ""Id"", ""SocietyId"", ""FlatId"", ""Name"", ""Category"", ""Basis"",
                          ""Rate"", ""TaxRate"", ""InvoiceGroup"", ""Applicability"",
                          ""QuantitySource"", ""EffectiveFrom"", ""EffectiveUntil"", ""Version"",
-                         ""CreatedAt"", ""CreatedBy""
+                         ""CreatedAt"", LOWER(CONVERT(nvarchar(36), ""CreatedBy"")) AS ""CreatedBy""
                   FROM ""ChargeRules"" WHERE ""SocietyId"" = @SocietyId",
                 new { SocietyId = societyId }, cancellationToken);
             return rows.Select(ToChargeRule).ToList();
@@ -60,7 +68,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
         {
             var rows = await _database.QueryAsync<BillingCycleRow>(
                 @"SELECT ""Id"", ""SocietyId"", ""Name"", ""StartDate"", ""EndDate"",
-                         ""DueDate"", ""CreatedAt"", ""CreatedBy""
+                         ""DueDate"", ""CreatedAt"", LOWER(CONVERT(nvarchar(36), ""CreatedBy"")) AS ""CreatedBy""
                   FROM ""BillingCycles"" WHERE ""SocietyId"" = @SocietyId",
                 new { SocietyId = societyId }, cancellationToken);
             return rows.Select(ToCycle).ToList();
@@ -108,7 +116,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
                     chargeRule.EffectiveUntil,
                     chargeRule.Version,
                     chargeRule.CreatedAt,
-                    chargeRule.CreatedBy
+                    CreatedBy = Guid.Parse(chargeRule.CreatedBy)
                 }, cancellationToken);
         }
 
@@ -121,7 +129,17 @@ namespace SmartSocietynet48.Infrastructure.Billing
                    ""DueDate"", ""CreatedAt"", ""CreatedBy"")
                   VALUES (@Id, @SocietyId, @Name, @StartDate, @EndDate, @DueDate,
                           @CreatedAt, @CreatedBy)",
-                cycle, cancellationToken);
+                new
+                {
+                    cycle.Id,
+                    cycle.SocietyId,
+                    cycle.Name,
+                    cycle.StartDate,
+                    cycle.EndDate,
+                    cycle.DueDate,
+                    cycle.CreatedAt,
+                    CreatedBy = Guid.Parse(cycle.CreatedBy)
+                }, cancellationToken);
         }
 
         public async Task AddInvoiceAsync(
@@ -151,7 +169,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
                     invoice.Total,
                     invoice.Currency,
                     invoice.CreatedAt,
-                    invoice.CreatedBy
+                    CreatedBy = Guid.Parse(invoice.CreatedBy)
                 }, cancellationToken);
             foreach (var line in lines)
                 await ExecuteAsync(
@@ -191,10 +209,10 @@ namespace SmartSocietynet48.Infrastructure.Billing
                 @"SELECT ""Id"", ""SocietyId"", ""FlatId"", ""Name"", ""Category"", ""Basis"",
                          ""Rate"", ""TaxRate"", ""InvoiceGroup"", ""Applicability"",
                          ""QuantitySource"", ""EffectiveFrom"", ""EffectiveUntil"", ""Version"",
-                         ""CreatedAt"", ""CreatedBy""
+                         ""CreatedAt"", LOWER(CONVERT(nvarchar(36), ""CreatedBy"")) AS ""CreatedBy""
                   FROM ""ChargeRules"" WHERE ""SocietyId"" = @SocietyId
                   ORDER BY ""Category"", ""Name"", ""Id""
-                  OFFSET @Offset LIMIT @PageSize",
+                  OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new
                 {
                     SocietyId = societyId,
@@ -214,52 +232,55 @@ namespace SmartSocietynet48.Infrastructure.Billing
         {
             var validated = _workflows.ValidateChargeRule(request);
             request = validated.Input;
-            if (request.FlatId.HasValue && await _database.ExecuteScalarAsync<int>(
-                    @"SELECT COUNT(*) FROM ""Flats""
-                      WHERE ""SocietyId"" = @SocietyId AND ""Id"" = @FlatId",
-                    new { SocietyId = societyId, request.FlatId },
-                    cancellationToken) == 0)
-                throw new BillingValidationException(
-                    "The flat does not belong to this society.");
-            var end = request.EffectiveUntil ?? CivilDate.MaxValue;
-            if (await _database.ExecuteScalarAsync<int>(
-                    @"SELECT COUNT(*) FROM ""ChargeRules""
-                      WHERE ""SocietyId"" = @SocietyId AND ""Category"" = @Category
-                        AND ((""FlatId"" IS NULL AND @FlatId IS NULL) OR ""FlatId"" = @FlatId)
-                        AND ""EffectiveFrom"" <= @End
-                        AND (""EffectiveUntil"" IS NULL OR ""EffectiveUntil"" >= @Start)",
-                    new
-                    {
-                        SocietyId = societyId,
-                        request.Category,
-                        request.FlatId,
-                        Start = request.EffectiveFrom,
-                        End = end
-                    }, cancellationToken) != 0)
-                throw new BillingValidationException(
-                    "An overlapping effective rule exists for this category.");
-            var rule = new ChargeRule
-            {
-                Id = Guid.NewGuid(),
-                SocietyId = societyId,
-                FlatId = request.FlatId,
-                Name = request.Name,
-                Category = request.Category,
-                Basis = validated.Basis,
-                Rate = request.Rate,
-                TaxRate = request.TaxRate,
-                EffectiveFrom = request.EffectiveFrom,
-                EffectiveUntil = request.EffectiveUntil,
-                Version = 1,
-                InvoiceGroup = request.InvoiceGroup,
-                Applicability = validated.Applicability,
-                QuantitySource = validated.QuantitySource,
-                CreatedAt = _clock.UtcNow,
-                CreatedBy = actorId
-            };
             await _database.BeginAsync(cancellationToken);
             try
             {
+                await _database.AcquireFinancialLockAsync(
+                    FinancialLockResource.ChargeRules(societyId), cancellationToken);
+                if (request.FlatId.HasValue && await _database.ExecuteScalarAsync<int>(
+                        @"SELECT COUNT(*) FROM ""Flats""
+                      WHERE ""SocietyId"" = @SocietyId AND ""Id"" = @FlatId",
+                        new { SocietyId = societyId, request.FlatId },
+                        cancellationToken) == 0)
+                    throw new BillingValidationException(
+                        "The flat does not belong to this society.");
+                var end = request.EffectiveUntil ?? CivilDate.MaxValue;
+                if (await _database.ExecuteScalarAsync<int>(
+                        @"SELECT COUNT(*) FROM ""ChargeRules""
+                      WHERE ""SocietyId"" = @SocietyId AND ""Category"" = @Category
+                        AND DATALENGTH(""Category"") = DATALENGTH(@Category)
+                        AND ((""FlatId"" IS NULL AND @FlatId IS NULL) OR ""FlatId"" = @FlatId)
+                        AND ""EffectiveFrom"" <= @End
+                        AND (""EffectiveUntil"" IS NULL OR ""EffectiveUntil"" >= @Start)",
+                        new
+                        {
+                            SocietyId = societyId,
+                            request.Category,
+                            request.FlatId,
+                            Start = request.EffectiveFrom,
+                            End = end
+                        }, cancellationToken) != 0)
+                    throw new BillingValidationException(
+                        "An overlapping effective rule exists for this category.");
+                var rule = new ChargeRule
+                {
+                    Id = Guid.NewGuid(),
+                    SocietyId = societyId,
+                    FlatId = request.FlatId,
+                    Name = request.Name,
+                    Category = request.Category,
+                    Basis = validated.Basis,
+                    Rate = request.Rate,
+                    TaxRate = request.TaxRate,
+                    EffectiveFrom = request.EffectiveFrom,
+                    EffectiveUntil = request.EffectiveUntil,
+                    Version = 1,
+                    InvoiceGroup = request.InvoiceGroup,
+                    Applicability = validated.Applicability,
+                    QuantitySource = validated.QuantitySource,
+                    CreatedAt = _clock.UtcNow,
+                    CreatedBy = actorId
+                };
                 await AddChargeRuleAsync(rule, cancellationToken);
                 StageAudit(actorId, traceId, "Create", "ChargeRule",
                     societyId, rule.Id);
@@ -280,10 +301,10 @@ namespace SmartSocietynet48.Infrastructure.Billing
             var offset = _workflows.CheckedOffset(page, pageSize);
             var rows = await _database.QueryAsync<BillingCycleRow>(
                 @"SELECT ""Id"", ""SocietyId"", ""Name"", ""StartDate"", ""EndDate"",
-                         ""DueDate"", ""CreatedAt"", ""CreatedBy""
+                         ""DueDate"", ""CreatedAt"", LOWER(CONVERT(nvarchar(36), ""CreatedBy"")) AS ""CreatedBy""
                   FROM ""BillingCycles"" WHERE ""SocietyId"" = @SocietyId
                   ORDER BY ""StartDate"" DESC, ""Id""
-                  OFFSET @Offset LIMIT @PageSize",
+                  OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new { SocietyId = societyId, Offset = offset, PageSize = pageSize },
                 cancellationToken);
             var total = await _database.ExecuteScalarAsync<int>(
@@ -302,34 +323,36 @@ namespace SmartSocietynet48.Infrastructure.Billing
             CreateBillingCycle request, CancellationToken cancellationToken)
         {
             request = _workflows.ValidateBillingCycle(request);
-            if (await _database.ExecuteScalarAsync<int>(
-                    @"SELECT COUNT(*) FROM ""BillingCycles""
-                      WHERE ""SocietyId"" = @SocietyId
-                        AND (""Name"" = @Name OR
-                             (""StartDate"" <= @EndDate AND ""EndDate"" >= @StartDate))",
-                    new
-                    {
-                        SocietyId = societyId,
-                        Name = request.Name,
-                        StartDate = request.StartDate,
-                        EndDate = request.EndDate
-                    }, cancellationToken) != 0)
-                throw new BillingValidationException(
-                    "The billing cycle name or period is already in use.");
-            var cycle = new BillingCycle
-            {
-                Id = Guid.NewGuid(),
-                SocietyId = societyId,
-                Name = request.Name,
-                StartDate = request.StartDate,
-                EndDate = request.EndDate,
-                DueDate = request.DueDate,
-                CreatedAt = _clock.UtcNow,
-                CreatedBy = actorId
-            };
             await _database.BeginAsync(cancellationToken);
             try
             {
+                await _database.AcquireFinancialLockAsync(
+                    FinancialLockResource.BillingCycles(societyId), cancellationToken);
+                if (await _database.ExecuteScalarAsync<int>(
+                        @"SELECT COUNT(*) FROM ""BillingCycles""
+                      WHERE ""SocietyId"" = @SocietyId
+                        AND ((""Name"" = @Name AND DATALENGTH(""Name"") = DATALENGTH(@Name)) OR
+                             (""StartDate"" <= @EndDate AND ""EndDate"" >= @StartDate))",
+                        new
+                        {
+                            SocietyId = societyId,
+                            Name = request.Name,
+                            StartDate = request.StartDate,
+                            EndDate = request.EndDate
+                        }, cancellationToken) != 0)
+                    throw new BillingValidationException(
+                        "The billing cycle name or period is already in use.");
+                var cycle = new BillingCycle
+                {
+                    Id = Guid.NewGuid(),
+                    SocietyId = societyId,
+                    Name = request.Name,
+                    StartDate = request.StartDate,
+                    EndDate = request.EndDate,
+                    DueDate = request.DueDate,
+                    CreatedAt = _clock.UtcNow,
+                    CreatedBy = actorId
+                };
                 await AddBillingCycleAsync(cycle, cancellationToken);
                 StageAudit(actorId, traceId, "Create", "BillingCycle",
                     societyId, cycle.Id);
@@ -415,13 +438,11 @@ namespace SmartSocietynet48.Infrastructure.Billing
             var privileged = _workflows.IsPrivileged(roles);
             var parameters = new Dapper.DynamicParameters();
             parameters.Add("SocietyId", societyId);
-            parameters.Add("FromDate", filter.FromDate);
             parameters.Add("Offset", _workflows.CheckedOffset(filter.Page, filter.PageSize));
             parameters.Add("PageSize", filter.PageSize);
             var conditions = new List<string>
             {
-                @"i.""SocietyId"" = @SocietyId",
-                @"i.""IssueDate"" >= @FromDate"
+                @"i.""SocietyId"" = @SocietyId"
             };
             if (filter.CycleId.HasValue)
             {
@@ -435,7 +456,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
             }
             if (!string.IsNullOrWhiteSpace(filter.InvoiceGroup))
             {
-                conditions.Add(@"i.""InvoiceGroup"" = @InvoiceGroup");
+                conditions.Add(@"i.""InvoiceGroup"" = @InvoiceGroup AND DATALENGTH(i.""InvoiceGroup"") = DATALENGTH(@InvoiceGroup)");
                 parameters.Add("InvoiceGroup", filter.InvoiceGroup);
             }
             if (!string.IsNullOrWhiteSpace(filter.Status))
@@ -451,6 +472,11 @@ namespace SmartSocietynet48.Infrastructure.Billing
                 parameters.Add("PeriodStart", period.Start);
                 parameters.Add("PeriodEnd", period.EndExclusive);
             }
+            else
+            {
+                conditions.Add(@"i.""IssueDate"" >= @FromDate");
+                parameters.Add("FromDate", filter.FromDate);
+            }
             if (!privileged)
             {
                 conditions.Add(
@@ -462,10 +488,9 @@ namespace SmartSocietynet48.Infrastructure.Billing
                         AND o.""FlatId"" = i.""FlatId""
                         AND r.""UserId"" = @UserId
                         AND r.""Status"" = 'Active'
-                        AND o.""EffectiveFrom"" <= @Today
-                        AND (o.""EffectiveUntil"" IS NULL OR o.""EffectiveUntil"" >= @Today))");
-                parameters.Add("UserId", userId);
-                parameters.Add("Today", _clock.IndiaToday());
+                        AND o.""EffectiveFrom"" <= i.""IssueDate""
+                        AND (o.""EffectiveUntil"" IS NULL OR o.""EffectiveUntil"" >= i.""IssueDate""))");
+                parameters.Add("UserId", Guid.Parse(userId));
             }
             var where = string.Join(" AND ", conditions);
             var rows = await _database.QueryAsync<InvoiceSummaryRow>(
@@ -477,8 +502,8 @@ namespace SmartSocietynet48.Infrastructure.Billing
                   JOIN ""Flats"" f ON f.""Id"" = i.""FlatId"" AND f.""SocietyId"" = i.""SocietyId""
                   JOIN ""BillingCycles"" c ON c.""Id"" = i.""CycleId"" AND c.""SocietyId"" = i.""SocietyId""
                   WHERE " + where + @"
-                  ORDER BY i.""IssueDate"" DESC, i.""Id""
-                  OFFSET @Offset LIMIT @PageSize",
+                  ORDER BY i.""IssueDate"" DESC, f.""Identifier"", i.""Id""
+                  OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 parameters, cancellationToken);
             var items = new List<InvoiceSummary>();
             foreach (var row in rows)
@@ -534,6 +559,8 @@ namespace SmartSocietynet48.Infrastructure.Billing
             CancellationToken cancellationToken)
         {
             invoiceGroup = _workflows.ValidateGeneration(invoiceGroup, flatIds);
+            if (_advanceAllocator == null)
+                throw new InvalidOperationException("The advance allocator has not been configured.");
             var cycle = await LoadCycleAsync(societyId, cycleId, cancellationToken);
             if (cycle == null)
                 throw new BillingValidationException(
@@ -542,17 +569,20 @@ namespace SmartSocietynet48.Infrastructure.Billing
                     societyId, cancellationToken))
                 .Where(item =>
                     item.InvoiceGroup == invoiceGroup &&
-                    CivilDateWorkflows.IsEffective(
-                        item.EffectiveFrom, item.EffectiveUntil, cycle.StartDate))
+                    item.EffectiveFrom <= cycle.StartDate &&
+                    (!item.EffectiveUntil.HasValue || item.EffectiveUntil.Value >= cycle.EndDate))
                 .ToList();
             var items = new List<InvoiceGenerationItem>();
             var created = 0;
-            foreach (var flatId in flatIds.Distinct())
+            foreach (var flatId in flatIds.Distinct().OrderBy(id => id))
             {
+                await _database.AcquireFinancialLockAsync(
+                    FinancialLockResource.Flat(flatId), cancellationToken);
                 var existing = await _database.ExecuteScalarAsync<int>(
                     @"SELECT COUNT(*) FROM ""Invoices""
                       WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
-                        AND ""CycleId"" = @CycleId AND ""InvoiceGroup"" = @InvoiceGroup",
+                        AND ""CycleId"" = @CycleId AND ""InvoiceGroup"" = @InvoiceGroup
+                        AND DATALENGTH(""InvoiceGroup"") = DATALENGTH(@InvoiceGroup)",
                     new
                     {
                         SocietyId = societyId,
@@ -579,26 +609,35 @@ namespace SmartSocietynet48.Infrastructure.Billing
                     continue;
                 }
                 var occupantTypes = await _database.QueryAsync<string>(
-                    @"SELECT DISTINCT ""OccupantType"" FROM ""Occupancies""
+                    @"SELECT ""OccupantType"" FROM ""Occupancies""
                       WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
-                        AND ""MoveInDate"" <= @AsOf
-                        AND (""MoveOutDate"" IS NULL OR ""MoveOutDate"" >= @AsOf)",
+                        AND ""MoveInDate"" <= @End
+                        AND (""MoveOutDate"" IS NULL OR ""MoveOutDate"" >= @Start)",
                     new
                     {
                         SocietyId = societyId,
                         FlatId = flatId,
-                        AsOf = cycle.StartDate
+                        Start = cycle.StartDate,
+                        End = cycle.EndDate
                     }, cancellationToken);
                 var residentCount = await _database.ExecuteScalarAsync<int>(
-                    @"SELECT COUNT(DISTINCT ""ResidentId"") FROM ""Occupancies""
-                      WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
-                        AND ""MoveInDate"" <= @AsOf
-                        AND (""MoveOutDate"" IS NULL OR ""MoveOutDate"" >= @AsOf)",
+                    @"SELECT COUNT(*) FROM (
+                          SELECT ""ResidentId"" FROM ""Occupancies""
+                          WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
+                            AND ""MoveInDate"" <= @End
+                            AND (""MoveOutDate"" IS NULL OR ""MoveOutDate"" >= @Start)
+                          UNION
+                          SELECT ""ResidentId"" FROM ""Ownerships""
+                          WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
+                            AND ""EffectiveFrom"" <= @End
+                            AND (""EffectiveUntil"" IS NULL OR ""EffectiveUntil"" >= @Start)
+                      ) AS residents",
                     new
                     {
                         SocietyId = societyId,
                         FlatId = flatId,
-                        AsOf = cycle.StartDate
+                        Start = cycle.StartDate,
+                        End = cycle.EndDate
                     }, cancellationToken);
                 var domainFlat = new Flat
                 {
@@ -621,6 +660,8 @@ namespace SmartSocietynet48.Infrastructure.Billing
                 {
                     var quantity = _workflows.Quantity(
                         rule, domainFlat, residentCount);
+                    if (quantity <= 0)
+                        continue;
                     var amount = _workflows.CalculateLine(
                         quantity, rule.Rate, rule.TaxRate);
                     subtotal += amount.Amount;
@@ -634,7 +675,8 @@ namespace SmartSocietynet48.Infrastructure.Billing
                         LineCategory = InvoiceLineCategory.Original,
                         RuleName = rule.Name,
                         RuleVersion = rule.Version,
-                        Basis = rule.Basis,
+                        Basis = rule.QuantitySource == ChargeQuantitySource.FlatArea
+                            ? ChargeBasis.Area : ChargeBasis.Fixed,
                         Quantity = quantity,
                         UnitRate = rule.Rate,
                         Amount = amount.Amount,
@@ -670,6 +712,8 @@ namespace SmartSocietynet48.Infrastructure.Billing
                 foreach (var line in lines)
                     line.InvoiceId = invoice.Id;
                 await AddInvoiceAsync(invoice, lines, cancellationToken);
+                await _advanceAllocator.ApplyToInvoiceAsync(
+                    actorId, traceId, invoice.Id, societyId, flatId, cancellationToken);
                 StageAudit(actorId, traceId, "Create", "Invoice",
                     societyId, invoice.Id);
                 items.Add(new InvoiceGenerationItem(
@@ -717,14 +761,14 @@ namespace SmartSocietynet48.Infrastructure.Billing
             Guid societyId, CancellationToken cancellationToken)
         {
             var row = await _database.QuerySingleOrDefaultAsync<PenaltyPolicyRow>(
-                @"SELECT ""Id"", ""MonthlyAmount"", ""TaxRate"",
+                @"SELECT TOP (1) ""Id"", ""MonthlyAmount"", ""TaxRate"",
                          ""EffectiveFrom"", ""EffectiveUntil""
                   FROM ""PenaltyPolicies""
                   WHERE ""SocietyId"" = @SocietyId
-                    AND ""EffectiveUntil"" IS NULL
-                  ORDER BY ""EffectiveFrom"" DESC
-                  LIMIT 1",
-                new { SocietyId = societyId }, cancellationToken);
+                    AND ""EffectiveFrom"" <= @Today
+                    AND (""EffectiveUntil"" IS NULL OR ""EffectiveUntil"" >= @Today)
+                  ORDER BY ""EffectiveFrom"" DESC",
+                new { SocietyId = societyId, Today = _clock.IndiaToday() }, cancellationToken);
             return row == null ? null : new PenaltyPolicyRecord(
                 row.MonthlyAmount, row.TaxRate,
                 CivilDate.FromDateTime(row.EffectiveFrom),
@@ -736,50 +780,58 @@ namespace SmartSocietynet48.Infrastructure.Billing
             UpsertPenaltyPolicy request, CancellationToken cancellationToken)
         {
             _workflows.ValidatePenaltyPolicy(request);
-            await _database.BeginAsync(cancellationToken);
-            try
+            await _database.AcquireFinancialLockAsync(
+                FinancialLockResource.PenaltyPolicy(societyId), cancellationToken);
+            var latest = await _database.QuerySingleOrDefaultAsync<PenaltyPolicyRow>(
+                    @"SELECT TOP (1) ""Id"", ""MonthlyAmount"", ""TaxRate"",
+                             ""EffectiveFrom"", ""EffectiveUntil""
+                      FROM ""PenaltyPolicies"" WHERE ""SocietyId"" = @SocietyId
+                      ORDER BY ""EffectiveFrom"" DESC",
+                    new { SocietyId = societyId }, cancellationToken);
+            if (latest != null && request.EffectiveFrom < CivilDate.FromDateTime(latest.EffectiveFrom))
+                throw new BillingValidationException(
+                    "Penalty policy changes cannot precede the latest effective policy.");
+            if (await _database.ExecuteScalarAsync<int>(
+                    @"SELECT COUNT(*) FROM ""PenaltyPolicies""
+                          WHERE ""SocietyId"" = @SocietyId AND ""EffectiveFrom"" = @EffectiveFrom",
+                    new { SocietyId = societyId, request.EffectiveFrom }, cancellationToken) != 0)
+                throw new BillingValidationException(
+                    "A penalty policy already starts on the requested effective date.");
+            if (latest != null && !latest.EffectiveUntil.HasValue)
             {
-                var previousEnd = request.EffectiveFrom.AddDays(-1);
                 await _database.ExecuteAsync(
                     @"UPDATE ""PenaltyPolicies""
                       SET ""EffectiveUntil"" = @EffectiveUntil
-                      WHERE ""SocietyId"" = @SocietyId AND ""EffectiveUntil"" IS NULL
-                        AND ""EffectiveFrom"" < @EffectiveFrom",
+                      WHERE ""Id"" = @Id AND ""SocietyId"" = @SocietyId",
                     new
                     {
-                        EffectiveUntil = previousEnd,
+                        EffectiveUntil = request.EffectiveFrom.AddDays(-1),
                         SocietyId = societyId,
-                        request.EffectiveFrom
+                        latest.Id
                     }, cancellationToken);
-                var id = Guid.NewGuid();
-                await _database.ExecuteAsync(
-                    @"INSERT INTO ""PenaltyPolicies""
+            }
+            var id = Guid.NewGuid();
+            await _database.ExecuteAsync(
+                @"INSERT INTO ""PenaltyPolicies""
                       (""Id"", ""SocietyId"", ""MonthlyAmount"", ""TaxRate"",
                        ""EffectiveFrom"", ""EffectiveUntil"", ""CreatedAt"", ""CreatedBy"")
                       VALUES (@Id, @SocietyId, @MonthlyAmount, @TaxRate,
                               @EffectiveFrom, NULL, @CreatedAt, @CreatedBy)",
-                    new
-                    {
-                        Id = id,
-                        SocietyId = societyId,
-                        request.MonthlyAmount,
-                        request.TaxRate,
-                        request.EffectiveFrom,
-                        CreatedAt = _clock.UtcNow,
-                        CreatedBy = actorId
-                    }, cancellationToken);
-                StageAudit(actorId, traceId, "Update", "PenaltyPolicy",
-                    societyId, id);
-                await _database.CommitAsync(cancellationToken);
-                return new PenaltyPolicyRecord(
-                    request.MonthlyAmount, request.TaxRate,
-                    request.EffectiveFrom, null);
-            }
-            catch
-            {
-                await _database.RollbackAsync(CancellationToken.None);
-                throw;
-            }
+                new
+                {
+                    Id = id,
+                    SocietyId = societyId,
+                    request.MonthlyAmount,
+                    request.TaxRate,
+                    request.EffectiveFrom,
+                    CreatedAt = _clock.UtcNow,
+                    CreatedBy = Guid.Parse(actorId)
+                }, cancellationToken);
+            StageAudit(actorId, traceId, "Update", "PenaltyPolicy",
+                societyId, id);
+            return new PenaltyPolicyRecord(
+                request.MonthlyAmount, request.TaxRate,
+                request.EffectiveFrom, null);
         }
 
         public async Task<decimal> SettleAsync(
@@ -842,44 +894,30 @@ namespace SmartSocietynet48.Infrastructure.Billing
             await _database.BeginAsync(cancellationToken);
             try
             {
-                await _database.ExecuteAsync(
-                    @"SELECT pg_advisory_xact_lock(
-                        hashtextextended(@FlatKey, 0));
-                      SELECT pg_advisory_xact_lock(
-                        hashtextextended(@RequestKey, 0));",
-                    new
-                    {
-                        FlatKey = "financial-flat:" + invoice.FlatId.ToString("D"),
-                        RequestKey = "upi-request:" + societyId.ToString("D") +
-                                     ":" + invoice.Id.ToString("D")
-                    }, cancellationToken);
-                var persisted = await _database.ExecuteScalarAsync<int>(
-                    @"SELECT COUNT(*) FROM ""Invoices""
-                      WHERE ""Id"" = @InvoiceId AND ""SocietyId"" = @SocietyId
-                        AND ""FlatId"" = @FlatId",
-                    new
-                    {
-                        InvoiceId = invoice.Id,
-                        SocietyId = societyId,
-                        invoice.FlatId
-                    }, cancellationToken);
-                if (persisted != 1)
+                await _database.AcquireFinancialLockAsync(
+                    FinancialLockResource.Flat(invoice.FlatId), cancellationToken);
+                await _database.AcquireFinancialLockAsync(
+                    FinancialLockResource.PaymentRequest(societyId, invoice.Id), cancellationToken);
+                var persisted = await LoadInvoiceAsync(societyId, invoice.Id, cancellationToken);
+                if (persisted == null || persisted.FlatId != invoice.FlatId)
                     throw new BillingValidationException(
                         "The invoice does not belong to this society.");
                 var current = await _database
                     .QuerySingleOrDefaultAsync<InvoiceRequestRow>(
-                    @"SELECT ""Id"", ""InvoiceId"", ""SocietyId"", ""Reference"", ""Amount"",
+                    @"SELECT TOP (1) ""Id"", ""InvoiceId"", ""SocietyId"", ""Reference"", ""Amount"",
                              ""Currency"", ""RecipientVpa"", ""IsCurrent"", ""CreatedAt""
                       FROM ""InvoicePaymentRequests""
                       WHERE ""SocietyId"" = @SocietyId
-                        AND ""InvoiceId"" = @InvoiceId AND ""IsCurrent"" = TRUE
-                      ORDER BY ""CreatedAt"" DESC LIMIT 1",
+                        AND ""InvoiceId"" = @InvoiceId AND ""IsCurrent"" = 1
+                      ORDER BY ""CreatedAt"" DESC",
                     new { SocietyId = societyId, InvoiceId = invoice.Id },
                     cancellationToken);
-                var amount = _workflows.RoundCurrency(invoice.TotalPayable);
+                var amount = _workflows.RoundCurrency(
+                    await OriginalOutstandingAsync(societyId, invoice.Id, cancellationToken) +
+                    (await ProjectAsync(societyId, invoice.Id, _clock.IndiaToday(), cancellationToken)).Due);
                 string unavailable = null;
-                if (string.Equals(invoice.Status, "Cancelled") ||
-                    string.Equals(invoice.Status, "Paid") || amount <= 0)
+                if (persisted.Status == InvoiceStatus.Cancelled ||
+                    persisted.Status == InvoiceStatus.Paid || amount <= 0)
                     unavailable = "invoice-not-payable";
                 else if (string.IsNullOrWhiteSpace(_recipientVpa))
                     unavailable = "vpa-not-configured";
@@ -920,7 +958,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
                       (""Id"", ""SocietyId"", ""InvoiceId"", ""Reference"", ""Amount"",
                        ""Currency"", ""RecipientVpa"", ""IsCurrent"", ""CreatedAt"")
                       VALUES (@Id, @SocietyId, @InvoiceId, @Reference, @Amount,
-                              @Currency, @RecipientVpa, TRUE, @CreatedAt)",
+                              @Currency, @RecipientVpa, 1, @CreatedAt)",
                     current, cancellationToken);
                 await _database.CommitAsync(cancellationToken);
                 return AvailablePaymentRequest(current, invoice.SocietyName);
@@ -957,9 +995,9 @@ namespace SmartSocietynet48.Infrastructure.Billing
         {
             return _database.ExecuteAsync(
                 @"UPDATE ""InvoicePaymentRequests""
-                  SET ""IsCurrent"" = FALSE, ""SupersededAt"" = @SupersededAt
+                  SET ""IsCurrent"" = 0, ""SupersededAt"" = @SupersededAt
                   WHERE ""SocietyId"" = @SocietyId AND ""InvoiceId"" = @InvoiceId
-                    AND ""IsCurrent"" = TRUE",
+                    AND ""IsCurrent"" = 1",
                 new
                 {
                     SocietyId = societyId,
@@ -975,10 +1013,11 @@ namespace SmartSocietynet48.Infrastructure.Billing
                 @"SELECT r.""Id"" AS ""RequestId"", r.""InvoiceId"", i.""FlatId"",
                          r.""Reference"", r.""Amount"", r.""Currency"",
                          r.""RecipientVpa"", r.""IsCurrent"", r.""CreatedAt""
-                  FROM ""InvoicePaymentRequests"" r
+                  FROM ""InvoicePaymentRequests"" r WITH (READCOMMITTED)
                   JOIN ""Invoices"" i ON i.""Id"" = r.""InvoiceId""
                     AND i.""SocietyId"" = r.""SocietyId""
-                  WHERE r.""SocietyId"" = @SocietyId AND r.""Reference"" = @Reference",
+                  WHERE r.""SocietyId"" = @SocietyId AND r.""Reference"" = @Reference
+                    AND DATALENGTH(r.""Reference"") = DATALENGTH(@Reference)",
                 new { SocietyId = societyId, Reference = reference },
                 cancellationToken);
             return row == null ? null : new InvoicePaymentReferenceRecord(
@@ -1002,7 +1041,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
                   LEFT JOIN ""PaymentAllocations"" a ON a.""InvoiceId"" = i.""Id""
                     AND a.""SocietyId"" = i.""SocietyId""
                   WHERE i.""Id"" = @InvoiceId AND i.""SocietyId"" = @SocietyId
-                  GROUP BY i.""Id"", i.""Total""",
+                  GROUP BY i.""Id"", i.""SocietyId"", i.""Total""",
                 new { InvoiceId = invoiceId, SocietyId = societyId },
                 cancellationToken);
             return Math.Max(0, row.Total - row.Allocated);
@@ -1014,7 +1053,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
             var row = await _database.QuerySingleOrDefaultAsync<InvoiceRow>(
                 @"SELECT ""Id"", ""SocietyId"", ""FlatId"", ""CycleId"", ""InvoiceGroup"",
                          ""IssueDate"", ""DueDate"", ""Status"", ""Subtotal"", ""TaxTotal"",
-                         ""Total"", ""Currency"", ""CreatedAt"", ""CreatedBy""
+                         ""Total"", ""Currency"", ""CreatedAt"", LOWER(CONVERT(nvarchar(36), ""CreatedBy"")) AS ""CreatedBy""
                   FROM ""Invoices"" WHERE ""Id"" = @InvoiceId AND ""SocietyId"" = @SocietyId",
                 new { InvoiceId = invoiceId, SocietyId = societyId },
                 cancellationToken);
@@ -1026,7 +1065,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
         {
             var row = await _database.QuerySingleOrDefaultAsync<BillingCycleRow>(
                 @"SELECT ""Id"", ""SocietyId"", ""Name"", ""StartDate"", ""EndDate"",
-                         ""DueDate"", ""CreatedAt"", ""CreatedBy""
+                         ""DueDate"", ""CreatedAt"", LOWER(CONVERT(nvarchar(36), ""CreatedBy"")) AS ""CreatedBy""
                   FROM ""BillingCycles"" WHERE ""Id"" = @CycleId AND ""SocietyId"" = @SocietyId",
                 new { CycleId = cycleId, SocietyId = societyId },
                 cancellationToken);

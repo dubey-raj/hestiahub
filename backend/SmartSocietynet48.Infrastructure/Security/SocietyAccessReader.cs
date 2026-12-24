@@ -40,6 +40,8 @@ namespace SmartSocietynet48.Infrastructure.Security
                 throw new ArgumentException("A user identifier is required.", nameof(userId));
             if (page < 1 || pageSize < 1 || pageSize > 100)
                 throw new ArgumentOutOfRangeException(nameof(page), "Invalid pagination.");
+            if (!Guid.TryParse(userId, out var userGuid))
+                return new SocietyPage(Array.Empty<SocietySummary>(), page, pageSize, 0);
             var offset = _workflows.CheckedOffset(page, pageSize);
             var items = await _database.QueryAsync<SocietySummary>(
                 @"SELECT DISTINCT s.""Id"", s.""Name""
@@ -47,13 +49,13 @@ namespace SmartSocietynet48.Infrastructure.Security
                   JOIN ""SocietyMemberships"" m ON m.""SocietyId"" = s.""Id""
                   WHERE m.""UserId"" = @UserId AND m.""Status"" = 'Active'
                   ORDER BY s.""Name"", s.""Id""
-                  OFFSET @Offset LIMIT @PageSize",
-                new { UserId = userId, Offset = offset, PageSize = pageSize },
+                  OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
+                new { UserId = userGuid, Offset = offset, PageSize = pageSize },
                 cancellationToken);
             var total = await _database.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*) FROM ""SocietyMemberships""
                   WHERE ""UserId"" = @UserId AND ""Status"" = 'Active'",
-                new { UserId = userId }, cancellationToken);
+                new { UserId = userGuid }, cancellationToken);
             return new SocietyPage(items, page, pageSize, total);
         }
 
@@ -63,6 +65,8 @@ namespace SmartSocietynet48.Infrastructure.Security
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
             request.Validate();
+            if (!Guid.TryParse(request.UserId, out var userGuid))
+                return Array.Empty<string>();
             var today = _workflows.Today;
             var rows = await _database.QueryAsync<RoleWindowRow>(
                 @"SELECT m.""SocietyId"", a.""Role"", a.""EffectiveFrom"", a.""EffectiveUntil""
@@ -73,10 +77,13 @@ namespace SmartSocietynet48.Infrastructure.Security
                   WHERE m.""UserId"" = @UserId AND m.""SocietyId"" = @SocietyId
                     AND m.""Status"" = 'Active'
                     AND a.""Role"" <> 'PlatformAdministrator'
-                    AND p.""Resource"" = @Resource AND p.""Action"" = @Action",
+                    AND p.""Resource"" = @Resource
+                    AND DATALENGTH(p.""Resource"") = DATALENGTH(@Resource)
+                    AND p.""Action"" = @Action
+                    AND DATALENGTH(p.""Action"") = DATALENGTH(@Action)",
                 new
                 {
-                    request.UserId,
+                    UserId = userGuid,
                     request.SocietyId,
                     request.Resource,
                     request.Action
@@ -95,13 +102,15 @@ namespace SmartSocietynet48.Infrastructure.Security
         {
             if (string.IsNullOrWhiteSpace(userId))
                 throw new ArgumentException("A user identifier is required.", nameof(userId));
+            if (!Guid.TryParse(userId, out var userGuid))
+                return new Dictionary<Guid, IReadOnlyList<string>>();
             var rows = await _database.QueryAsync<RoleWindowRow>(
                 @"SELECT m.""SocietyId"", a.""Role"", a.""EffectiveFrom"", a.""EffectiveUntil""
                   FROM ""SocietyMemberships"" m
                   JOIN ""SocietyRoleAssignments"" a ON a.""MembershipId"" = m.""Id""
                   WHERE m.""UserId"" = @UserId AND m.""Status"" = 'Active'
                     AND a.""Role"" <> 'PlatformAdministrator'",
-                new { UserId = userId }, cancellationToken);
+                new { UserId = userGuid }, cancellationToken);
             return _workflows.ResolveEffectiveRolesBySociety(rows.Select(row =>
                 new SocietyRoleWindow(
                     row.SocietyId, row.Role,
@@ -122,6 +131,8 @@ namespace SmartSocietynet48.Infrastructure.Security
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
             request.Validate();
+            if (!Guid.TryParse(request.UserId, out _))
+                return false;
             if (!await ExistsAsync(
                     @"""Societies""", "Id", request.SocietyId, cancellationToken))
                 return false;
@@ -203,11 +214,10 @@ namespace SmartSocietynet48.Infrastructure.Security
                 return false;
 
             var residentId = await _database.ExecuteScalarAsync<Guid?>(
-                @"SELECT ""Id"" FROM ""Residents""
+                @"SELECT TOP (1) ""Id"" FROM ""Residents""
                   WHERE ""SocietyId"" = @SocietyId AND ""UserId"" = @UserId
-                    AND ""Status"" = 'Active'
-                  LIMIT 1",
-                new { request.SocietyId, request.UserId }, cancellationToken);
+                    AND ""Status"" = 'Active'",
+                new { request.SocietyId, UserId = Guid.Parse(request.UserId) }, cancellationToken);
             if (!residentId.HasValue)
                 return false;
             if (request.Resource == "Resident")
@@ -262,7 +272,7 @@ namespace SmartSocietynet48.Infrastructure.Security
                     @"SELECT COUNT(*) FROM ""Residents""
                       WHERE ""SocietyId"" = @SocietyId AND ""UserId"" = @UserId
                         AND ""Status"" = 'Active'",
-                    new { request.SocietyId, request.UserId }, cancellationToken) == 0)
+                    new { request.SocietyId, UserId = Guid.Parse(request.UserId) }, cancellationToken) == 0)
                 return false;
 
             if (request.Resource == "Notification")
@@ -379,7 +389,7 @@ namespace SmartSocietynet48.Infrastructure.Security
                 new
                 {
                     request.SocietyId,
-                    request.UserId,
+                    UserId = Guid.Parse(request.UserId),
                     FlatId = flatId,
                     EffectiveDate = effectiveDate
                 }, cancellationToken) != 0;

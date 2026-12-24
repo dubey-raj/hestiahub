@@ -219,7 +219,10 @@ public sealed class SocietyService(
                   assignment.EffectiveFrom <= today &&
                   (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= today) &&
                   permission.Resource == SocietyManagementPolicy.Membership &&
-                  permission.Action == "Create"
+                  EF.Functions.DataLength(permission.Resource) ==
+                      EF.Functions.DataLength(SocietyManagementPolicy.Membership) &&
+                  permission.Action == "Create" &&
+                  EF.Functions.DataLength(permission.Action) == EF.Functions.DataLength("Create")
             select membership.Id;
 
         if (!await allowed.AnyAsync(cancellationToken))

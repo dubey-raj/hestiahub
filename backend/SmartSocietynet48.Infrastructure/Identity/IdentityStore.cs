@@ -24,11 +24,13 @@ namespace SmartSocietynet48.Infrastructure.Identity
         public async Task<IdentityAccount> FindByIdAsync(
             string userId, CancellationToken cancellationToken)
         {
+            if (!Guid.TryParse(userId, out var id))
+                return null;
             var row = await _database.QuerySingleOrDefaultAsync<UserRow>(
-                @"SELECT ""Id"", ""Email"", ""EmailConfirmed"", ""LockoutEnabled"", ""LockoutEnd"",
+                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""Email"", ""EmailConfirmed"", ""LockoutEnabled"", ""LockoutEnd"",
                   ""PasswordHash""
                   FROM ""AspNetUsers"" WHERE ""Id"" = @UserId",
-                new { UserId = userId }, cancellationToken);
+                new { UserId = id }, cancellationToken);
             return await ToAccountAsync(row, cancellationToken);
         }
 
@@ -36,9 +38,10 @@ namespace SmartSocietynet48.Infrastructure.Identity
             string normalizedEmail, CancellationToken cancellationToken)
         {
             var row = await _database.QuerySingleOrDefaultAsync<UserRow>(
-                @"SELECT ""Id"", ""Email"", ""EmailConfirmed"", ""LockoutEnabled"", ""LockoutEnd"",
+                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""Email"", ""EmailConfirmed"", ""LockoutEnabled"", ""LockoutEnd"",
                   ""PasswordHash""
-                  FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @NormalizedEmail",
+                  FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @NormalizedEmail
+                    AND DATALENGTH(""NormalizedEmail"") = DATALENGTH(@NormalizedEmail)",
                 new { NormalizedEmail = Normalize(normalizedEmail) }, cancellationToken);
             return await ToAccountAsync(row, cancellationToken);
         }
@@ -46,22 +49,26 @@ namespace SmartSocietynet48.Infrastructure.Identity
         public async Task<IReadOnlyList<string>> GetRolesAsync(
             string userId, CancellationToken cancellationToken)
         {
+            if (!Guid.TryParse(userId, out var id))
+                return Array.Empty<string>();
             return await _database.QueryAsync<string>(
                 @"SELECT r.""Name""
                   FROM ""AspNetRoles"" r
                   JOIN ""AspNetUserRoles"" ur ON ur.""RoleId"" = r.""Id""
                   WHERE ur.""UserId"" = @UserId
                   ORDER BY r.""Name""",
-                new { UserId = userId }, cancellationToken);
+                new { UserId = id }, cancellationToken);
         }
 
         public async Task<bool> IsLockedOutAsync(
             string userId, CancellationToken cancellationToken)
         {
+            if (!Guid.TryParse(userId, out var id))
+                return false;
             var row = await _database.QuerySingleOrDefaultAsync<LockoutRow>(
                 @"SELECT ""LockoutEnabled"", ""LockoutEnd""
                   FROM ""AspNetUsers"" WHERE ""Id"" = @UserId",
-                new { UserId = userId }, cancellationToken);
+                new { UserId = id }, cancellationToken);
             return row != null && row.LockoutEnabled &&
                 row.LockoutEnd.HasValue && row.LockoutEnd.Value > DateTimeOffset.UtcNow;
         }
@@ -80,21 +87,22 @@ namespace SmartSocietynet48.Infrastructure.Identity
             string normalizedEmail, CancellationToken cancellationToken)
         {
             return await _database.QuerySingleOrDefaultAsync<UserPasswordRecord>(
-                @"SELECT ""Id"", ""Email"", ""PasswordHash"", ""LockoutEnabled"", ""LockoutEnd""
-                  FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @Email",
+                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""Email"", ""PasswordHash"", ""LockoutEnabled"", ""LockoutEnd""
+                  FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @Email
+                    AND DATALENGTH(""NormalizedEmail"") = DATALENGTH(@Email)",
                 new { Email = Normalize(normalizedEmail) }, cancellationToken);
         }
 
         public async Task RecordFailedPasswordAsync(
             string userId, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            if (string.IsNullOrWhiteSpace(userId))
+            if (!Guid.TryParse(userId, out var id))
                 return;
             await _database.ExecuteAsync(
                 @"UPDATE ""AspNetUsers""
                   SET ""AccessFailedCount"" = ""AccessFailedCount"" + 1,
                       ""LockoutEnd"" = CASE
-                        WHEN ""LockoutEnabled"" AND ""AccessFailedCount"" + 1 >= 5
+                        WHEN ""LockoutEnabled"" = 1 AND ""AccessFailedCount"" + 1 >= 5
                           THEN @LockoutEnd
                         ELSE ""LockoutEnd""
                       END,
@@ -102,7 +110,7 @@ namespace SmartSocietynet48.Infrastructure.Identity
                   WHERE ""Id"" = @UserId",
                 new
                 {
-                    UserId = userId,
+                    UserId = id,
                     LockoutEnd = now.AddMinutes(5),
                     ConcurrencyStamp = Guid.NewGuid().ToString("N")
                 }, cancellationToken);
@@ -111,7 +119,7 @@ namespace SmartSocietynet48.Infrastructure.Identity
         public Task ResetFailedPasswordCountAsync(
             string userId, CancellationToken cancellationToken)
         {
-            if (string.IsNullOrWhiteSpace(userId))
+            if (!Guid.TryParse(userId, out var id))
                 return Task.CompletedTask;
             return _database.ExecuteAsync(
                 @"UPDATE ""AspNetUsers""
@@ -120,7 +128,7 @@ namespace SmartSocietynet48.Infrastructure.Identity
                   WHERE ""Id"" = @UserId AND ""AccessFailedCount"" <> 0",
                 new
                 {
-                    UserId = userId,
+                    UserId = id,
                     ConcurrencyStamp = Guid.NewGuid().ToString("N")
                 }, cancellationToken);
         }
@@ -140,7 +148,7 @@ namespace SmartSocietynet48.Infrastructure.Identity
 
             var email = request.Email.Trim();
             var normalized = Normalize(email);
-            var id = Guid.NewGuid().ToString("D");
+            var id = Guid.NewGuid();
             var stamp = Guid.NewGuid().ToString("N");
             var securityStamp = Guid.NewGuid().ToString("D");
             await _database.BeginAsync(cancellationToken);
@@ -151,8 +159,8 @@ namespace SmartSocietynet48.Infrastructure.Identity
                       (""Id"", ""AccessFailedCount"", ""ConcurrencyStamp"", ""Email"", ""EmailConfirmed"",
                        ""LockoutEnabled"", ""LockoutEnd"", ""NormalizedEmail"", ""NormalizedUserName"",
                        ""PasswordHash"", ""PhoneNumberConfirmed"", ""SecurityStamp"", ""TwoFactorEnabled"", ""UserName"")
-                      VALUES (@Id, 0, @Stamp, @Email, FALSE, TRUE, NULL, @Normalized, @Normalized,
-                              @PasswordHash, FALSE, @SecurityStamp, FALSE, @Email)",
+                      VALUES (@Id, 0, @Stamp, @Email, 0, 1, NULL, @Normalized, @Normalized,
+                              @PasswordHash, 0, @SecurityStamp, 0, @Email)",
                     new
                     {
                         Id = id,
@@ -167,7 +175,7 @@ namespace SmartSocietynet48.Infrastructure.Identity
                     throw new InvalidOperationException("The identity account was not created.");
                 await AssignRolesCoreAsync(id, request.Roles ?? new List<string>(), cancellationToken);
                 await _database.CommitAsync(cancellationToken);
-                return new IdentityAccount(id, email, false, true, false, request.Roles);
+                return new IdentityAccount(id.ToString("D"), email, false, true, false, request.Roles);
             }
             catch
             {
@@ -179,47 +187,68 @@ namespace SmartSocietynet48.Infrastructure.Identity
         public async Task AssignRolesAsync(
             string userId, IReadOnlyList<string> roles, CancellationToken cancellationToken)
         {
-            await AssignRolesCoreAsync(userId, roles, cancellationToken);
+            var id = Guid.Parse(userId);
+            await _database.BeginAsync(cancellationToken);
+            try
+            {
+                await AssignRolesCoreAsync(id, roles, cancellationToken);
+                await _database.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await _database.RollbackAsync(CancellationToken.None);
+                throw;
+            }
         }
 
         public async Task<bool> IsPlatformAdministratorAsync(
             string userId, CancellationToken cancellationToken)
         {
+            if (!Guid.TryParse(userId, out var id))
+                return false;
             var role = await _database.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*)
                   FROM ""AspNetRoles"" r
                   JOIN ""AspNetUserRoles"" ur ON ur.""RoleId"" = r.""Id""
-                  WHERE ur.""UserId"" = @UserId AND r.""Name"" = 'PlatformAdministrator'",
-                new { UserId = userId }, cancellationToken);
+                  WHERE ur.""UserId"" = @UserId AND r.""Name"" = N'PlatformAdministrator'
+                    AND DATALENGTH(r.""Name"") = DATALENGTH(N'PlatformAdministrator')",
+                new { UserId = id }, cancellationToken);
             return role != 0;
         }
 
         private async Task AssignRolesCoreAsync(
-            string userId, IReadOnlyList<string> roles, CancellationToken cancellationToken)
+            Guid userId, IReadOnlyList<string> roles, CancellationToken cancellationToken)
         {
             foreach (var role in roles.Distinct(StringComparer.Ordinal))
             {
                 if (string.IsNullOrWhiteSpace(role))
                     continue;
-                var roleId = await _database.ExecuteScalarAsync<string>(
-                    @"INSERT INTO ""AspNetRoles""
-                      (""Id"", ""ConcurrencyStamp"", ""Name"", ""NormalizedName"")
-                      VALUES (@Id, @Stamp, @Name, @Normalized)
-                      ON CONFLICT (""NormalizedName"") DO UPDATE
-                      SET ""Name"" = EXCLUDED.""Name""
-                      RETURNING ""Id""",
+                var roleId = await _database.ExecuteScalarAsync<Guid>(
+                    @"DECLARE @RoleId uniqueidentifier;
+                      SELECT @RoleId = ""Id"" FROM ""AspNetRoles"" WITH (UPDLOCK, HOLDLOCK)
+                      WHERE ""NormalizedName"" = @Normalized
+                        AND DATALENGTH(""NormalizedName"") = DATALENGTH(@Normalized);
+                      IF @RoleId IS NULL
+                      BEGIN
+                          SET @RoleId = @Id;
+                          INSERT INTO ""AspNetRoles"" (""Id"", ""ConcurrencyStamp"", ""Name"", ""NormalizedName"")
+                          VALUES (@RoleId, @Stamp, @Name, @Normalized);
+                      END
+                      ELSE
+                          UPDATE ""AspNetRoles"" SET ""Name"" = @Name WHERE ""Id"" = @RoleId;
+                      SELECT @RoleId;",
                     new
                     {
-                        Id = Guid.NewGuid().ToString("D"),
+                        Id = Guid.NewGuid(),
                         Stamp = Guid.NewGuid().ToString("N"),
                         Name = role,
                         Normalized = Normalize(role)
                     },
                     cancellationToken);
                 await _database.ExecuteAsync(
-                    @"INSERT INTO ""AspNetUserRoles"" (""UserId"", ""RoleId"")
-                      VALUES (@UserId, @RoleId)
-                      ON CONFLICT DO NOTHING",
+                    @"IF NOT EXISTS (SELECT 1 FROM ""AspNetUserRoles"" WITH (UPDLOCK, HOLDLOCK)
+                                     WHERE ""UserId"" = @UserId AND ""RoleId"" = @RoleId)
+                          INSERT INTO ""AspNetUserRoles"" (""UserId"", ""RoleId"") VALUES (@UserId, @RoleId);",
                     new { UserId = userId, RoleId = roleId }, cancellationToken);
             }
         }

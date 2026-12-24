@@ -20,6 +20,9 @@ x86/
 bld/
 [Bb]in/
 [Oo]bj/
+packages/
+*.user
+*.suo
 [Ll]og/
 [Ll]ogs/
 
@@ -38,6 +41,8 @@ ScaffoldingReadMe.txt
 
 # dotenv environment variables file
 .env
+.env.*
+!.env.example
 
 # Others
 ~$*

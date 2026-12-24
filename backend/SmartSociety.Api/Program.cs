@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
-using Npgsql;
+using Microsoft.Data.SqlClient;
 using SmartSociety.Api.Auth;
 using SmartSociety.Api.Logging;
 using SmartSociety.Api.Middleware;
@@ -63,15 +63,27 @@ if (string.IsNullOrWhiteSpace(connectionString))
     throw new InvalidOperationException(
         "The Society database connection string must be provided through secure configuration.");
 }
-var postgresSettings = new NpgsqlConnectionStringBuilder(connectionString);
-if (postgresSettings.IncludeErrorDetail || postgresSettings.LogParameters)
+var databaseSettings = new SqlConnectionStringBuilder(connectionString);
+if (databaseSettings.IntegratedSecurity ||
+    string.IsNullOrWhiteSpace(databaseSettings.UserID) ||
+    string.IsNullOrWhiteSpace(databaseSettings.Password) ||
+    string.IsNullOrWhiteSpace(databaseSettings.InitialCatalog) ||
+    string.IsNullOrWhiteSpace(databaseSettings.DataSource))
 {
-    throw new InvalidOperationException("Database error details and parameter logging must remain disabled.");
+    throw new InvalidOperationException("A SQL Server database and SQL login credentials are required.");
+}
+if (!SqlServerHost.IsLocal(databaseSettings.DataSource) &&
+    (!(bool)databaseSettings.Encrypt || databaseSettings.TrustServerCertificate))
+{
+    throw new InvalidOperationException("Remote SQL Server connections require encryption and a validated certificate.");
 }
 
 builder.Services.AddDbContext<SocietyDbContext>(options =>
-    options.UseNpgsql(connectionString, postgres =>
-        postgres.MigrationsAssembly(typeof(SocietyDbContext).Assembly.GetName().Name)));
+    options.UseSqlServer(connectionString, sqlServer =>
+    {
+        sqlServer.MigrationsAssembly(typeof(SocietyDbContext).Assembly.GetName().Name);
+        sqlServer.MigrationsHistoryTable("__HestiaHubMigrationsHistory", "dbo");
+    }));
 
 var issuer = builder.Configuration["Authentication:Issuer"];
 var audience = builder.Configuration["Authentication:Audience"];
@@ -105,18 +117,6 @@ if (allowedOrigins.Length == 0 || allowedOrigins.Any(origin =>
 
 if (enableEndpoints && !builder.Environment.IsDevelopment())
 {
-    if (string.IsNullOrWhiteSpace(postgresSettings.Password))
-    {
-        throw new InvalidOperationException("Production PostgreSQL credentials are required.");
-    }
-
-    var localDatabase = string.Equals(postgresSettings.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-        postgresSettings.Host is "127.0.0.1" or "::1";
-    if (!localDatabase && postgresSettings.SslMode != SslMode.VerifyFull)
-    {
-        throw new InvalidOperationException("Remote PostgreSQL connections require SSL Mode=VerifyFull.");
-    }
-
     var allowedHosts = builder.Configuration["AllowedHosts"];
     var hosts = allowedHosts?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
     if (hosts.Length == 0 || hosts.Any(host => host.Contains('*')))
@@ -174,6 +174,8 @@ builder.Services.AddIdentityCore<IdentityUser>(options =>
     })
     .AddRoles<IdentityRole>()
     .AddEntityFrameworkStores<SocietyDbContext>()
+    .AddUserStore<ExactIdentityUserStore>()
+    .AddRoleStore<ExactIdentityRoleStore>()
     .AddSignInManager();
 
 builder.Services.AddAntiforgery(options =>
@@ -417,7 +419,7 @@ if (enableEndpoints || enableUnverifiedEndpoints)
 else
 {
     app.Logger.LogWarning(new EventId(1003, "AuthenticationEndpointsDisabled"),
-        "Authentication endpoints are disabled pending PostgreSQL verification.");
+        "Authentication endpoints are disabled pending database verification.");
 }
 
 app.MapFallback((HttpContext context) =>

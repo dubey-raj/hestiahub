@@ -36,7 +36,7 @@ namespace SmartSocietynet48.Infrastructure.Residents
             Guid societyId, Guid residentId, CancellationToken cancellationToken)
         {
             var row = await _database.QuerySingleOrDefaultAsync<ResidentRow>(
-                @"SELECT ""Id"", ""SocietyId"", ""UserId"", ""FullName"", ""Email"", ""Phone"",
+                @"SELECT ""Id"", ""SocietyId"", LOWER(CONVERT(nvarchar(36), ""UserId"")) AS ""UserId"", ""FullName"", ""Email"", ""Phone"",
                          ""EmergencyContact"", ""Status""
                   FROM ""Residents"" WHERE ""SocietyId"" = @SocietyId AND ""Id"" = @ResidentId",
                 new { SocietyId = societyId, ResidentId = residentId }, cancellationToken);
@@ -113,7 +113,7 @@ namespace SmartSocietynet48.Infrastructure.Residents
                 {
                     resident.Id,
                     resident.SocietyId,
-                    resident.UserId,
+                    UserId = resident.UserId == null ? (Guid?)null : Guid.Parse(resident.UserId),
                     resident.FullName,
                     resident.Email,
                     resident.Phone,
@@ -155,10 +155,10 @@ namespace SmartSocietynet48.Infrastructure.Residents
             var offset = (page - 1) * pageSize;
             var whereStatus = admin ? "" : @" AND ""Status"" = 'Active'";
             var rows = await _database.QueryAsync<ResidentRow>(
-                @"SELECT ""Id"", ""SocietyId"", ""UserId"", ""FullName"", ""Email"", ""Phone"",
+                @"SELECT ""Id"", ""SocietyId"", LOWER(CONVERT(nvarchar(36), ""UserId"")) AS ""UserId"", ""FullName"", ""Email"", ""Phone"",
                          ""EmergencyContact"", ""Status""
                   FROM ""Residents"" WHERE ""SocietyId"" = @SocietyId" + whereStatus +
-                @" ORDER BY ""FullName"", ""Id"" OFFSET @Offset LIMIT @PageSize",
+                @" ORDER BY ""FullName"", ""Id"" OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new { SocietyId = societyId, Offset = offset, PageSize = pageSize },
                 cancellationToken);
             var fields = await VisibleFieldsAsync(societyId, roles, cancellationToken);
@@ -233,13 +233,12 @@ namespace SmartSocietynet48.Infrastructure.Residents
                   SET ""UserId"" = @UserId, ""FullName"" = @FullName, ""Email"" = @Email,
                       ""Phone"" = @Phone, ""EmergencyContact"" = @EmergencyContact,
                       ""Status"" = COALESCE(@Status, ""Status"")
-                  WHERE ""SocietyId"" = @SocietyId AND ""Id"" = @ResidentId
-                  RETURNING 1",
+                  WHERE ""SocietyId"" = @SocietyId AND ""Id"" = @ResidentId",
                 new
                 {
                     SocietyId = societyId,
                     ResidentId = residentId,
-                    UserId = userId,
+                    UserId = userId == null ? (Guid?)null : Guid.Parse(userId),
                     FullName = fullName.Trim(),
                     Email = _workflows.Normalize(email),
                     Phone = _workflows.Normalize(phone),
@@ -512,9 +511,10 @@ namespace SmartSocietynet48.Infrastructure.Residents
         private async Task RequireIdentityAsync(
             string userId, CancellationToken cancellationToken)
         {
-            if (await _database.ExecuteScalarAsync<int>(
+            if (!Guid.TryParse(userId, out var userGuid) ||
+                await _database.ExecuteScalarAsync<int>(
                     @"SELECT COUNT(*) FROM ""AspNetUsers"" WHERE ""Id"" = @UserId",
-                    new { UserId = userId }, cancellationToken) == 0)
+                    new { UserId = userGuid }, cancellationToken) == 0)
                 throw new ResidentValidationException(
                     "The linked user account does not exist.");
         }

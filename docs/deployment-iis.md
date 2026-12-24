@@ -1,6 +1,6 @@
 # Deploy to Windows IIS
 
-This deployment runs the frontend and backend together without containers. A prepared Windows server, approved specification, existing production-readiness review, and operator-managed PostgreSQL, storage, certificates and secrets are prerequisites.
+This deployment runs the frontend and backend together without containers. A prepared Windows server, approved specification, existing production-readiness review, and operator-managed SQL Server, storage, certificates and secrets are prerequisites.
 
 ## Prepare the host
 
@@ -28,7 +28,7 @@ Back up the existing installation before updates. Coordinate an IIS maintenance 
 
 Use the public HTTPS address to open the frontend, sign in with an authorized account, and reach an authorized society record. Confirm the application sees HTTPS and the actual client IP. After an application restart, confirm existing records and authorized documents are still available. Keep configuration, IIS diagnostics and logs restricted; see [shared operations](deployment-operations.md) for missing-setting and dependency failures.
 
-Production access remains blocked until the existing security and production-readiness review is complete. For rollback, use the coordinated recovery procedure rather than silently reverting schema or data.
+Production access remains blocked until the existing security and production-readiness review, confirmed SQL Server prerequisites, and separately approved behavioral and concurrency verification are complete. For rollback, use the coordinated recovery procedure rather than silently reverting schema or data.
 
 ## Implementation review
 

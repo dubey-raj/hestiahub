@@ -41,21 +41,21 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                   FROM ""Notifications""
                   WHERE ""RecipientUserId"" = @RecipientUserId
                   ORDER BY ""CreatedAt"" DESC, ""Id""
-                  OFFSET @Offset LIMIT @PageSize",
+                  OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new
                 {
-                    RecipientUserId = recipientUserId,
+                    RecipientUserId = Guid.Parse(recipientUserId),
                     Offset = ((page - 1) * pageSize),
                     PageSize = pageSize
                 }, cancellationToken);
             var total = await _database.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*) FROM ""Notifications""
                   WHERE ""RecipientUserId"" = @RecipientUserId",
-                new { RecipientUserId = recipientUserId }, cancellationToken);
+                new { RecipientUserId = Guid.Parse(recipientUserId) }, cancellationToken);
             var unread = await _database.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*) FROM ""Notifications""
                   WHERE ""RecipientUserId"" = @RecipientUserId AND ""ReadAt"" IS NULL",
-                new { RecipientUserId = recipientUserId }, cancellationToken);
+                new { RecipientUserId = Guid.Parse(recipientUserId) }, cancellationToken);
             return new NotificationPage(rows, page, pageSize, total, unread);
         }
 
@@ -74,7 +74,7 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                 {
                     ReadAt = _clock.UtcNow,
                     NotificationId = notificationId,
-                    RecipientUserId = recipientUserId
+                    RecipientUserId = Guid.Parse(recipientUserId)
                 }, cancellationToken);
             return updated == 1;
         }
@@ -92,7 +92,7 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                 new
                 {
                     NotificationId = notificationId,
-                    RecipientUserId = recipientUserId
+                    RecipientUserId = Guid.Parse(recipientUserId)
                 }, cancellationToken);
             return deleted == 1;
         }
@@ -112,7 +112,7 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                 {
                     notification.Id,
                     notification.SocietyId,
-                    notification.RecipientUserId,
+                    RecipientUserId = Guid.Parse(notification.RecipientUserId),
                     notification.EventType,
                     notification.RelatedInvoiceId,
                     notification.RelatedPaymentId,
@@ -134,7 +134,16 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                    ""EventType"", ""Reason"", ""OccurredAt"")
                   VALUES (@Id, @SocietyId, @NotificationId, @RecipientUserId,
                           @EventType, @Reason, @OccurredAt)",
-                failure, cancellationToken);
+                new
+                {
+                    failure.Id,
+                    failure.SocietyId,
+                    failure.NotificationId,
+                    RecipientUserId = Guid.Parse(failure.RecipientUserId),
+                    failure.EventType,
+                    failure.Reason,
+                    failure.OccurredAt
+                }, cancellationToken);
         }
 
         public Task<bool> MarkAsReadForUserAsync(
@@ -155,7 +164,7 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                   WHERE ""RecipientUserId"" = @RecipientUserId AND ""ReadAt"" IS NULL",
                 new
                 {
-                    RecipientUserId = recipientUserId,
+                    RecipientUserId = Guid.Parse(recipientUserId),
                     ReadAt = _clock.UtcNow
                 }, cancellationToken);
         }
@@ -201,12 +210,12 @@ namespace SmartSocietynet48.Infrastructure.Notifications
         {
             _workflows.ValidatePage(page, pageSize);
             var rows = await _database.QueryAsync<EmailDeliveryFailureRecord>(
-                @"SELECT ""Id"", ""NotificationId"", ""RecipientUserId"",
+                @"SELECT ""Id"", ""NotificationId"", LOWER(CONVERT(nvarchar(36), ""RecipientUserId"")) AS ""RecipientUserId"",
                          ""EventType"", ""Reason"", ""OccurredAt""
                   FROM ""NotificationDeliveryFailures""
                   WHERE ""SocietyId"" = @SocietyId
                   ORDER BY ""OccurredAt"" DESC, ""Id""
-                  OFFSET @Offset LIMIT @PageSize",
+                  OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new
                 {
                     SocietyId = societyId,
@@ -294,7 +303,7 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                         Id = Guid.NewGuid(),
                         SocietyId = societyId,
                         NotificationId = notificationId,
-                        RecipientUserId = recipientUserId,
+                        RecipientUserId = Guid.Parse(recipientUserId),
                         EventType = eventType,
                         Reason = exception.StatusCode.ToString(),
                         OccurredAt = DateTimeOffset.UtcNow
@@ -307,7 +316,7 @@ namespace SmartSocietynet48.Infrastructure.Notifications
         {
             return _database.ExecuteScalarAsync<string>(
                 @"SELECT ""Email"" FROM ""AspNetUsers"" WHERE ""Id"" = @UserId",
-                new { UserId = recipientUserId }, cancellationToken);
+                new { UserId = Guid.Parse(recipientUserId) }, cancellationToken);
         }
     }
 }

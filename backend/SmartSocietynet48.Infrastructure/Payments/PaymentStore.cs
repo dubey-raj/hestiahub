@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Finance;
 using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Payments;
 using SmartSociety.Application.Stores;
@@ -103,7 +104,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
                     payment.ExternalReference,
                     Status = payment.Status.ToString(),
                     payment.CreatedAt,
-                    payment.CreatedBy
+                    CreatedBy = Guid.Parse(payment.CreatedBy)
                 }, cancellationToken);
             foreach (var allocation in allocations)
                 await InsertAllocationAsync(allocation, cancellationToken);
@@ -122,7 +123,19 @@ namespace SmartSocietynet48.Infrastructure.Payments
                   VALUES (@Id, @SocietyId, @FlatId, @OriginalPaymentId,
                           @ReplacementPaymentId, @Reason, @OriginalSnapshot,
                           @CorrectionSnapshot, @CreatedAt, @CreatedBy)",
-                adjustment, cancellationToken);
+                new
+                {
+                    adjustment.Id,
+                    adjustment.SocietyId,
+                    adjustment.FlatId,
+                    adjustment.OriginalPaymentId,
+                    adjustment.ReplacementPaymentId,
+                    adjustment.Reason,
+                    adjustment.OriginalSnapshot,
+                    adjustment.CorrectionSnapshot,
+                    adjustment.CreatedAt,
+                    CreatedBy = Guid.Parse(adjustment.CreatedBy)
+                }, cancellationToken);
             foreach (var allocation in allocations)
                 await ExecuteAsync(
                     @"INSERT INTO ""FinancialAdjustmentAllocations""
@@ -151,11 +164,8 @@ namespace SmartSocietynet48.Infrastructure.Payments
         {
             request = _workflows.ValidatePayment(request);
             await RequireFlatAsync(societyId, request.FlatId, cancellationToken);
-            await _database.ExecuteAsync(
-                @"SELECT pg_advisory_xact_lock(
-                    hashtextextended(@Key, 0))",
-                new { Key = "financial-flat:" + request.FlatId.ToString("D") },
-                cancellationToken);
+            await _database.AcquireFinancialLockAsync(
+                FinancialLockResource.Flat(request.FlatId), cancellationToken);
             if (!string.IsNullOrWhiteSpace(request.ExternalReference) &&
                 (await LockExternalReferenceAsync(
                     societyId, request.ExternalReference.Trim(), cancellationToken)) &&
@@ -163,6 +173,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
                     @"SELECT COUNT(*) FROM ""Payments""
                       WHERE ""SocietyId"" = @SocietyId
                         AND ""ExternalReference"" = @ExternalReference
+                        AND DATALENGTH(""ExternalReference"") = DATALENGTH(@ExternalReference)
                         AND ""Status"" = 'Recorded'",
                     new
                     {
@@ -221,19 +232,19 @@ namespace SmartSocietynet48.Infrastructure.Payments
             CancellationToken cancellationToken)
         {
             _workflows.ValidateUpiReconciliation(request);
-            await _database.ExecuteAsync(
-                @"SELECT pg_advisory_xact_lock(
-                    hashtextextended(@Key, 0))",
-                new
-                {
-                    Key = "upi-reference:" + societyId.ToString("D") + ":" +
-                          request.RequestReference.Trim()
-                }, cancellationToken);
             var reference = await _paymentRequests.GetByReferenceAsync(
                 societyId, request.RequestReference.Trim(), cancellationToken);
             if (reference == null || !reference.IsCurrent)
                 throw new PaymentValidationException(
                     "The UPI payment request is not current.");
+            await _database.AcquireFinancialLockAsync(
+                FinancialLockResource.Flat(reference.FlatId), cancellationToken);
+            await _database.AcquireFinancialLockAsync(
+                FinancialLockResource.PaymentRequest(societyId, reference.InvoiceId), cancellationToken);
+            reference = await _paymentRequests.GetByReferenceAsync(
+                societyId, request.RequestReference.Trim(), cancellationToken);
+            if (reference == null || !reference.IsCurrent)
+                throw new PaymentValidationException("The UPI payment request is not current.");
             var referenceAmount = decimal.Parse(
                 reference.Amount, NumberStyles.Number, CultureInfo.InvariantCulture);
             if (request.Amount != referenceAmount)
@@ -252,9 +263,9 @@ namespace SmartSocietynet48.Infrastructure.Payments
                 cancellationToken);
             var consumed = await _database.ExecuteAsync(
                 @"UPDATE ""InvoicePaymentRequests""
-                  SET ""IsCurrent"" = FALSE, ""SupersededAt"" = @SupersededAt
+                  SET ""IsCurrent"" = 0, ""SupersededAt"" = @SupersededAt
                   WHERE ""Id"" = @Id AND ""SocietyId"" = @SocietyId
-                    AND ""IsCurrent"" = TRUE",
+                    AND ""IsCurrent"" = 1",
                 new
                 {
                     Id = reference.RequestId,
@@ -303,16 +314,16 @@ namespace SmartSocietynet48.Infrastructure.Payments
                 @"SELECT p.""Id"", p.""SocietyId"", p.""FlatId"", f.""Identifier"" AS ""FlatIdentifier"",
                          p.""PaymentDate"", p.""Amount"", p.""Currency"", p.""Mode"",
                          p.""PayerReference"", p.""ExternalReference"", p.""Status"",
-                         p.""CreatedAt"", p.""CreatedBy"", p.""ReversedAt""
+                         p.""CreatedAt"", LOWER(CONVERT(nvarchar(36), p.""CreatedBy"")) AS ""CreatedBy"", p.""ReversedAt""
                   FROM ""Payments"" p
                   JOIN ""Flats"" f ON f.""Id"" = p.""FlatId"" AND f.""SocietyId"" = p.""SocietyId""
                   WHERE " + where + @"
                   ORDER BY p.""PaymentDate"" DESC, p.""CreatedAt"" DESC, p.""Id""
-                  OFFSET @Offset LIMIT @PageSize",
+                  OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new
                 {
                     SocietyId = societyId,
-                    UserId = userId,
+                    UserId = Guid.Parse(userId),
                     Offset = offset,
                     PageSize = pageSize
                 }, cancellationToken);
@@ -330,7 +341,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
             }
             var total = await _database.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*) FROM ""Payments"" p WHERE " + where,
-                new { SocietyId = societyId, UserId = userId }, cancellationToken);
+                new { SocietyId = societyId, UserId = Guid.Parse(userId) }, cancellationToken);
             return new PaymentPage(items, page, pageSize, total);
         }
 
@@ -416,7 +427,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
                     PaymentDate = row.PaymentDate
                 }, cancellationToken);
             var allocations = await _database.QueryAsync<ReceiptAllocationRow>(
-                @"SELECT a.""InvoiceId"", i.""Id""::text AS ""BillNo"",
+                @"SELECT a.""InvoiceId"", LOWER(CONVERT(nvarchar(36), i.""Id"")) AS ""BillNo"",
                          a.""LineAmount"" + a.""TaxAmount"" AS ""Amount"",
                          COALESCE(pen.""Amount"" + pen.""TaxAmount"", 0) AS ""PenaltySettled""
                   FROM ""PaymentAllocations"" a
@@ -470,6 +481,13 @@ namespace SmartSocietynet48.Infrastructure.Payments
         {
             _workflows.ValidateAdjustment(request);
             var original = await LoadPaymentRowAsync(
+                societyId, request.OriginalPaymentId, cancellationToken);
+            if (original == null || original.Status != "Recorded")
+                throw new PaymentValidationException(
+                    "The original payment is not eligible for adjustment.");
+            await _database.AcquireFinancialLockAsync(
+                FinancialLockResource.Flat(original.FlatId), cancellationToken);
+            original = await LoadPaymentRowAsync(
                 societyId, request.OriginalPaymentId, cancellationToken);
             if (original == null || original.Status != "Recorded")
                 throw new PaymentValidationException(
@@ -569,7 +587,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
                          ""Reason"", ""OriginalSnapshot"", ""CorrectionSnapshot"", ""CreatedAt""
                   FROM ""FinancialAdjustments"" WHERE ""SocietyId"" = @SocietyId
                   ORDER BY ""CreatedAt"" DESC, ""Id""
-                  OFFSET @Offset LIMIT @PageSize",
+                  OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new
                 {
                     SocietyId = societyId,
@@ -592,11 +610,8 @@ namespace SmartSocietynet48.Infrastructure.Payments
             string actorId, string traceId, Guid invoiceId, Guid societyId,
             Guid flatId, CancellationToken cancellationToken)
         {
-            await _database.ExecuteAsync(
-                @"SELECT pg_advisory_xact_lock(
-                    hashtextextended(@Key, 0))",
-                new { Key = "financial-flat:" + flatId.ToString("D") },
-                cancellationToken);
+            await _database.AcquireFinancialLockAsync(
+                FinancialLockResource.Flat(flatId), cancellationToken);
             await ApplyAvailableAdvanceAsync(
                 societyId, flatId, actorId,
                 invoiceId == Guid.Empty ? (Guid?)null : invoiceId,
@@ -784,14 +799,17 @@ namespace SmartSocietynet48.Infrastructure.Payments
             decimal amount, AdvanceMovementKind kind,
             CancellationToken cancellationToken)
         {
-            var balanceId = await _database.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO ""AdvanceBalances""
-                  (""Id"", ""SocietyId"", ""FlatId"", ""Amount"", ""UpdatedAt"")
-                  VALUES (@Id, @SocietyId, @FlatId, @Amount, @UpdatedAt)
-                  ON CONFLICT (""SocietyId"", ""FlatId"")
-                  DO UPDATE SET ""Amount"" = ""AdvanceBalances"".""Amount"" + EXCLUDED.""Amount"",
-                                ""UpdatedAt"" = EXCLUDED.""UpdatedAt""
-                  RETURNING ""Id""",
+            if (_database.ActiveTransaction == null)
+                throw new InvalidOperationException("An active financial transaction is required.");
+            await _database.ExecuteAsync(
+                @"IF EXISTS (SELECT 1 FROM ""AdvanceBalances"" WITH (UPDLOCK, HOLDLOCK)
+                             WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId)
+                      UPDATE ""AdvanceBalances""
+                      SET ""Amount"" = ""Amount"" + @Amount, ""UpdatedAt"" = @UpdatedAt
+                      WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId;
+                  ELSE
+                      INSERT INTO ""AdvanceBalances"" (""Id"", ""SocietyId"", ""FlatId"", ""Amount"", ""UpdatedAt"")
+                      VALUES (@Id, @SocietyId, @FlatId, @Amount, @UpdatedAt);",
                 new
                 {
                     Id = Guid.NewGuid(),
@@ -819,7 +837,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
                     Amount = amount,
                     RunningBalance = running,
                     CreatedAt = _clock.UtcNow,
-                    CreatedBy = actorId
+                    CreatedBy = Guid.Parse(actorId)
                 }, cancellationToken);
         }
 
@@ -862,7 +880,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
                     Amount = -allocation.Amount,
                     RunningBalance = running,
                     CreatedAt = _clock.UtcNow,
-                    CreatedBy = actorId
+                    CreatedBy = Guid.Parse(actorId)
                 }, cancellationToken);
         }
 
@@ -870,14 +888,9 @@ namespace SmartSocietynet48.Infrastructure.Payments
             Guid societyId, string externalReference,
             CancellationToken cancellationToken)
         {
-            await _database.ExecuteAsync(
-                @"SELECT pg_advisory_xact_lock(
-                    hashtextextended(@Key, 0))",
-                new
-                {
-                    Key = "payment-external-reference:" + societyId.ToString("D") +
-                          ":" + externalReference
-                }, cancellationToken);
+            await _database.AcquireFinancialLockAsync(
+                FinancialLockResource.ExternalReference(societyId, externalReference),
+                cancellationToken);
             return true;
         }
 
@@ -896,7 +909,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
                   LEFT JOIN ""PaymentAllocations"" a ON a.""InvoiceId"" = i.""Id""
                     AND a.""SocietyId"" = i.""SocietyId""
                   WHERE i.""Id"" = @InvoiceId AND i.""SocietyId"" = @SocietyId
-                  GROUP BY i.""Total""",
+                  GROUP BY i.""Id"", i.""SocietyId"", i.""Total""",
                 new { InvoiceId = invoiceId, SocietyId = societyId },
                 cancellationToken);
             var penalty = await _penalties.ProjectAsync(
@@ -922,7 +935,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
                       FROM ""Invoices"" i
                       LEFT JOIN ""PaymentAllocations"" a ON a.""InvoiceId"" = i.""Id""
                       WHERE i.""Id"" = @InvoiceId AND i.""SocietyId"" = @SocietyId
-                      GROUP BY i.""Total""",
+                      GROUP BY i.""Id"", i.""SocietyId"", i.""Total""",
                     new { InvoiceId = invoiceId, SocietyId = societyId },
                     cancellationToken);
                 var status = _workflows.DetermineInvoiceStatus(
@@ -1010,9 +1023,10 @@ namespace SmartSocietynet48.Infrastructure.Payments
             return _database.QuerySingleOrDefaultAsync<PaymentRow>(
                 @"SELECT ""Id"", ""SocietyId"", ""FlatId"", ""PaymentDate"", ""Amount"",
                          ""Currency"", ""Mode"", ""PayerReference"", ""ExternalReference"",
-                         ""Status"", ""CreatedAt"", ""CreatedBy"", ""ReversedAt"",
-                         NULL::text AS ""FlatIdentifier""
-                  FROM ""Payments"" WHERE ""SocietyId"" = @SocietyId AND ""Id"" = @PaymentId",
+                         ""Status"", ""CreatedAt"", LOWER(CONVERT(nvarchar(36), ""CreatedBy"")) AS ""CreatedBy"", ""ReversedAt"",
+                         CAST(NULL AS nvarchar(200)) AS ""FlatIdentifier""
+                  FROM ""Payments"" WITH (READCOMMITTED)
+                  WHERE ""SocietyId"" = @SocietyId AND ""Id"" = @PaymentId",
                 new { SocietyId = societyId, PaymentId = paymentId },
                 cancellationToken);
         }

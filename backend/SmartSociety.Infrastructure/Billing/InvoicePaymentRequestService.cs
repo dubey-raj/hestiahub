@@ -3,9 +3,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using QRCoder;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Finance;
 using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Infrastructure.Persistence;
+using SmartSociety.Infrastructure.Finance;
 
 namespace SmartSociety.Infrastructure.Billing;
 
@@ -27,8 +29,8 @@ public sealed class InvoicePaymentRequestService(
             throw new BillingValidationException("Only INR invoices can use UPI payment requests.");
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await LockAsync($"financial-flat:{invoice.FlatId:D}", cancellationToken);
-        await LockAsync($"upi-request:{societyId:D}:{invoice.Id:D}", cancellationToken);
+        await LockAsync(FinancialLockResource.Flat(invoice.FlatId), cancellationToken);
+        await LockAsync(FinancialLockResource.PaymentRequest(societyId, invoice.Id), cancellationToken);
         persistedInvoice = await db.Invoices.AsNoTracking().SingleAsync(item =>
             item.Id == invoice.Id && item.SocietyId == societyId, cancellationToken);
         var amount = await OutstandingAsync(societyId, invoice.Id, cancellationToken) +
@@ -98,7 +100,8 @@ public sealed class InvoicePaymentRequestService(
         Guid societyId, string reference, CancellationToken cancellationToken)
     {
         var request = await db.InvoicePaymentRequests.AsNoTracking().SingleOrDefaultAsync(
-            item => item.SocietyId == societyId && item.Reference == reference,
+            item => item.SocietyId == societyId && item.Reference == reference &&
+                EF.Functions.DataLength(item.Reference) == EF.Functions.DataLength(reference),
             cancellationToken);
         if (request is null)
             return null;
@@ -153,7 +156,6 @@ public sealed class InvoicePaymentRequestService(
         request.SupersededAt = now;
     }
 
-    private async Task LockAsync(string key, CancellationToken cancellationToken) =>
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken);
+    private Task LockAsync(string key, CancellationToken cancellationToken) =>
+        SqlServerFinancialLocks.AcquireAsync(db, key, cancellationToken);
 }

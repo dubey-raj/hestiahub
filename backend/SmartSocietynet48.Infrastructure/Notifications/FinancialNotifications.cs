@@ -84,7 +84,7 @@ namespace SmartSocietynet48.Infrastructure.Notifications
             Guid societyId, Guid flatId, CancellationToken cancellationToken)
         {
             var owned = await _database.QueryAsync<string>(
-                @"SELECT DISTINCT r.""UserId""
+                @"SELECT DISTINCT LOWER(CONVERT(nvarchar(36), r.""UserId""))
                   FROM ""Ownerships"" o
                   JOIN ""Residents"" r ON r.""Id"" = o.""ResidentId""
                     AND r.""SocietyId"" = o.""SocietyId""
@@ -98,7 +98,7 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                     Today = DateTime.UtcNow.Date
                 }, cancellationToken);
             var administrators = await _database.QueryAsync<string>(
-                @"SELECT DISTINCT m.""UserId""
+                @"SELECT DISTINCT LOWER(CONVERT(nvarchar(36), m.""UserId""))
                   FROM ""SocietyMemberships"" m
                   JOIN ""SocietyRoleAssignments"" a ON a.""MembershipId"" = m.""Id""
                   WHERE m.""SocietyId"" = @SocietyId

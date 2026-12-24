@@ -1,11 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Auditing;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Finance;
 using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Domain.Payments;
 using SmartSociety.Infrastructure.Persistence;
+using SmartSociety.Infrastructure.Finance;
 
 namespace SmartSociety.Infrastructure.Billing;
 
@@ -81,10 +83,8 @@ public sealed class PenaltyCalculator(
     {
         workflows.ValidatePenaltyPolicy(request);
 
-        var lockKey = $"penalty-policy:{societyId:D}";
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
-            cancellationToken);
+        await SqlServerFinancialLocks.AcquireAsync(
+            db, FinancialLockResource.PenaltyPolicy(societyId), cancellationToken);
         var latest = await db.PenaltyPolicies
             .Where(item => item.SocietyId == societyId)
             .OrderByDescending(item => item.EffectiveFrom).FirstOrDefaultAsync(cancellationToken);

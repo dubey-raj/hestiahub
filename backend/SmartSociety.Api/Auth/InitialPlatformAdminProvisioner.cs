@@ -31,7 +31,16 @@ public static class InitialPlatformAdminProvisioner
         var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(478232441763)");
+        await db.Database.ExecuteSqlRawAsync("""
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock
+                @Resource = N'HestiaHub.InitialPlatformAdmin',
+                @LockMode = N'Exclusive',
+                @LockOwner = N'Transaction',
+                @DbPrincipal = N'public';
+            IF @result < 0
+                THROW 51000, 'Unable to acquire initial administrator provisioning lock.', 1;
+            """);
 
         if (await users.Users.AnyAsync() || await roles.RoleExistsAsync(SocietyRoleNames.PlatformAdministrator))
         {

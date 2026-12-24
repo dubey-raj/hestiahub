@@ -44,7 +44,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
             Guid societyId, CancellationToken cancellationToken)
         {
             var rows = await _database.QueryAsync<MembershipRow>(
-                @"SELECT ""Id"", ""SocietyId"", ""UserId"", ""Status""
+                @"SELECT ""Id"", ""SocietyId"", LOWER(CONVERT(nvarchar(36), ""UserId"")) AS ""UserId"", ""Status""
                   FROM ""SocietyMemberships"" WHERE ""SocietyId"" = @SocietyId",
                 new { SocietyId = societyId }, cancellationToken);
             return rows.Select(ToMembership).ToList();
@@ -59,7 +59,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
                   FROM ""SocietyRoleAssignments"" a
                   JOIN ""SocietyMemberships"" m ON m.""Id"" = a.""MembershipId""
                   WHERE m.""SocietyId"" = @SocietyId AND m.""UserId"" = @UserId",
-                new { SocietyId = societyId, UserId = userId }, cancellationToken);
+                new { SocietyId = societyId, UserId = Guid.Parse(userId) }, cancellationToken);
             return rows.Select(ToAssignment).ToList();
         }
 
@@ -84,7 +84,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
                   WHERE m.""SocietyId"" = @SocietyId AND m.""UserId"" = @UserId
                     AND m.""Status"" = 'Active' AND a.""EffectiveFrom"" <= @AsOf
                     AND (a.""EffectiveUntil"" IS NULL OR a.""EffectiveUntil"" >= @AsOf)",
-                new { SocietyId = societyId, UserId = userId, AsOf = asOfDate.ToDateTime() },
+                new { SocietyId = societyId, UserId = Guid.Parse(userId), AsOf = asOfDate.ToDateTime() },
                 cancellationToken);
             return rows.Select(item => item.Role).Distinct(StringComparer.Ordinal)
                 .OrderBy(item => item, StringComparer.Ordinal).ToList();
@@ -110,7 +110,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
                 {
                     membership.Id,
                     membership.SocietyId,
-                    membership.UserId,
+                    UserId = Guid.Parse(membership.UserId),
                     Status = membership.Status.ToString()
                 }, cancellationToken);
         }
@@ -148,7 +148,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
             var offset = _workflows.CheckedOffset(page, pageSize);
             var items = await _database.QueryAsync<SocietyCreated>(
                 @"SELECT ""Id"", ""Name"" FROM ""Societies""
-                  ORDER BY ""Name"", ""Id"" OFFSET @Offset LIMIT @PageSize",
+                  ORDER BY ""Name"", ""Id"" OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new { Offset = offset, PageSize = pageSize }, cancellationToken);
             var total = await _database.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*) FROM ""Societies""", null, cancellationToken);
@@ -176,7 +176,8 @@ namespace SmartSocietynet48.Infrastructure.Societies
 
             var normalized = IdentityStore.Normalize(email.Trim());
             if (await _database.ExecuteScalarAsync<int>(
-                    @"SELECT COUNT(*) FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @Email",
+                    @"SELECT COUNT(*) FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @Email
+                      AND DATALENGTH(""NormalizedEmail"") = DATALENGTH(@Email)",
                     new { Email = normalized }, cancellationToken) != 0)
                 throw new SocietyValidationException("An account with this email already exists.");
 
@@ -204,10 +205,14 @@ namespace SmartSocietynet48.Infrastructure.Societies
                 foreach (var permission in _workflows.DefaultSocietyPermissions())
                 {
                     await _database.ExecuteAsync(
-                        @"INSERT INTO ""RolePermissions""
+                        @"IF NOT EXISTS (
+                              SELECT 1 FROM ""RolePermissions"" WITH (UPDLOCK, HOLDLOCK)
+                              WHERE ""SocietyId"" = @SocietyId AND ""Role"" = @Role
+                                AND ""Resource"" = @Resource AND DATALENGTH(""Resource"") = DATALENGTH(@Resource)
+                                AND ""Action"" = @Action AND DATALENGTH(""Action"") = DATALENGTH(@Action))
+                          INSERT INTO ""RolePermissions""
                           (""Id"", ""SocietyId"", ""Role"", ""Resource"", ""Action"")
-                          VALUES (@Id, @SocietyId, @Role, @Resource, @Action)
-                          ON CONFLICT DO NOTHING",
+                          VALUES (@Id, @SocietyId, @Role, @Resource, @Action)",
                         new
                         {
                             Id = Guid.NewGuid(),
@@ -240,7 +245,8 @@ namespace SmartSocietynet48.Infrastructure.Societies
                 throw new SocietyValidationException(passwordError);
             await RequireSocietyAsync(societyId, cancellationToken);
             var existing = await _database.ExecuteScalarAsync<int>(
-                @"SELECT COUNT(*) FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @Email",
+                @"SELECT COUNT(*) FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @Email
+                  AND DATALENGTH(""NormalizedEmail"") = DATALENGTH(@Email)",
                 new { Email = IdentityStore.Normalize(request.Email) }, cancellationToken);
             if (existing != 0)
                 throw new SocietyValidationException("An account with this email already exists.");
@@ -252,12 +258,14 @@ namespace SmartSocietynet48.Infrastructure.Societies
                   WHERE m.""SocietyId"" = @SocietyId AND m.""UserId"" = @ActorId
                     AND m.""Status"" = 'Active' AND a.""Role"" = @Role
                     AND p.""Resource"" = 'SocietyMembership' AND p.""Action"" = 'Create'
+                    AND DATALENGTH(p.""Resource"") = DATALENGTH(N'SocietyMembership')
+                    AND DATALENGTH(p.""Action"") = DATALENGTH(N'Create')
                     AND a.""EffectiveFrom"" <= @Today
                     AND (a.""EffectiveUntil"" IS NULL OR a.""EffectiveUntil"" >= @Today)",
                 new
                 {
                     SocietyId = societyId,
-                    ActorId = actorId,
+                    ActorId = Guid.Parse(actorId),
                     Role = SocietyRoleNames.SocietyAdministrator,
                     Today = _workflows.Today.ToDateTime()
                 }, cancellationToken);
@@ -463,7 +471,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
             Guid societyId, int page, int pageSize, CancellationToken cancellationToken)
         {
             return PageAsync<MembershipRecord>(
-                @"SELECT m.""Id"" AS ""MembershipId"", m.""UserId"", a.""Role"", m.""Status"",
+                @"SELECT m.""Id"" AS ""MembershipId"", LOWER(CONVERT(nvarchar(36), m.""UserId"")) AS ""UserId"", a.""Role"", m.""Status"",
                          a.""EffectiveFrom"", a.""EffectiveUntil""
                   FROM ""SocietyMemberships"" m
                   JOIN ""SocietyRoleAssignments"" a ON a.""MembershipId"" = m.""Id""
@@ -482,39 +490,57 @@ namespace SmartSocietynet48.Infrastructure.Societies
         {
             _workflows.ValidateMembershipAssignment(
                 actorId, userId, role, effectiveFrom, effectiveUntil);
+            if (!Guid.TryParse(userId, out var userGuid))
+                throw new SocietyValidationException("The user account does not exist.");
             var accountCount = await _database.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*) FROM ""AspNetUsers"" WHERE ""Id"" = @UserId",
-                new { UserId = userId }, cancellationToken);
+                new { UserId = userGuid }, cancellationToken);
             if (accountCount == 0)
                 throw new SocietyValidationException("The user account does not exist.");
 
-            var membershipId = await _database.ExecuteScalarAsync<Guid>(
-                @"INSERT INTO ""SocietyMemberships"" (""Id"", ""SocietyId"", ""UserId"", ""Status"")
-                  VALUES (@Id, @SocietyId, @UserId, 'Active')
-                  ON CONFLICT (""SocietyId"", ""UserId"")
-                  DO UPDATE SET ""Status"" = 'Active'
-                  RETURNING ""Id""",
-                new { Id = Guid.NewGuid(), SocietyId = societyId, UserId = userId },
-                cancellationToken);
-            var assignmentId = Guid.NewGuid();
-            var inserted = await _database.ExecuteAsync(
-                @"INSERT INTO ""SocietyRoleAssignments""
-                  (""Id"", ""MembershipId"", ""Role"", ""EffectiveFrom"", ""EffectiveUntil"")
-                  VALUES (@Id, @MembershipId, @Role, @EffectiveFrom, @EffectiveUntil)",
-                new
-                {
-                    Id = assignmentId,
-                    MembershipId = membershipId,
-                    Role = role,
-                    EffectiveFrom = effectiveFrom,
-                    EffectiveUntil = effectiveUntil
-                }, cancellationToken);
-            if (inserted != 1)
-                throw new SocietyValidationException("This role assignment already exists.");
-            await AuditAsync(actorId, traceId, "Assign", "SocietyMembership", membershipId,
-                societyId, cancellationToken);
-            return new MembershipRecord(
-                membershipId, userId, role, "Active", effectiveFrom, effectiveUntil);
+            await _database.BeginAsync(cancellationToken);
+            try
+            {
+                var membershipId = await _database.ExecuteScalarAsync<Guid>(
+                    @"DECLARE @MembershipId uniqueidentifier;
+                      SELECT @MembershipId = ""Id"" FROM ""SocietyMemberships"" WITH (UPDLOCK, HOLDLOCK)
+                      WHERE ""SocietyId"" = @SocietyId AND ""UserId"" = @UserId;
+                      IF @MembershipId IS NULL
+                      BEGIN
+                          SET @MembershipId = @Id;
+                          INSERT INTO ""SocietyMemberships"" (""Id"", ""SocietyId"", ""UserId"", ""Status"")
+                          VALUES (@MembershipId, @SocietyId, @UserId, 'Active');
+                      END
+                      ELSE
+                          UPDATE ""SocietyMemberships"" SET ""Status"" = 'Active' WHERE ""Id"" = @MembershipId;
+                      SELECT @MembershipId;",
+                    new { Id = Guid.NewGuid(), SocietyId = societyId, UserId = userGuid },
+                    cancellationToken);
+                var assignmentId = Guid.NewGuid();
+                var inserted = await _database.ExecuteAsync(
+                    @"INSERT INTO ""SocietyRoleAssignments""
+                      (""Id"", ""MembershipId"", ""Role"", ""EffectiveFrom"", ""EffectiveUntil"")
+                      VALUES (@Id, @MembershipId, @Role, @EffectiveFrom, @EffectiveUntil)",
+                    new
+                    {
+                        Id = assignmentId,
+                        MembershipId = membershipId,
+                        Role = role,
+                        EffectiveFrom = effectiveFrom,
+                        EffectiveUntil = effectiveUntil
+                    }, cancellationToken);
+                if (inserted != 1)
+                    throw new SocietyValidationException("This role assignment already exists.");
+                StageAudit(actorId, traceId, "Assign", "SocietyMembership", membershipId, societyId);
+                await _database.CommitAsync(cancellationToken);
+                return new MembershipRecord(
+                    membershipId, userId, role, "Active", effectiveFrom, effectiveUntil);
+            }
+            catch
+            {
+                await _database.RollbackAsync(CancellationToken.None);
+                throw;
+            }
         }
 
         public Task<SocietyPage<PermissionRecord>> ListPermissionsAsync(
@@ -620,17 +646,17 @@ namespace SmartSocietynet48.Infrastructure.Societies
                       AND m.""Status"" = 'Active' AND a.""EffectiveFrom"" <= @Today
                       AND (a.""EffectiveUntil"" IS NULL OR a.""EffectiveUntil"" >= @Today))";
             return await _database.QueryAsync<UserOptionRecord>(
-                @"SELECT u.""Id"" AS ""Id"", COALESCE(u.""Email"", u.""UserName"") AS ""Email""
+                @"SELECT LOWER(CONVERT(nvarchar(36), u.""Id"")) AS ""Id"", COALESCE(u.""Email"", u.""UserName"") AS ""Email""
                   FROM ""AspNetUsers"" u
                   WHERE u.""Id"" <> @ActorId
                     AND (u.""Email"" IS NOT NULL OR u.""UserName"" IS NOT NULL) " +
                   roleFilter +
                 @" ORDER BY COALESCE(u.""Email"", u.""UserName""), u.""Id""
-                  OFFSET @Offset LIMIT @PageSize",
+                  OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new
                 {
                     SocietyId = societyId,
-                    ActorId = actorId,
+                    ActorId = Guid.Parse(actorId),
                     Role = role,
                     Today = _workflows.Today.ToDateTime(),
                     Offset = offset,
@@ -660,7 +686,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
                 new
                 {
                     SocietyId = societyId,
-                    ActorId = actorId,
+                    ActorId = Guid.Parse(actorId),
                     Role = role,
                     Today = _workflows.Today.ToDateTime()
                 }, cancellationToken);
@@ -681,7 +707,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
             sqlParameters.Add("Offset", offset);
             sqlParameters.Add("PageSize", pageSize);
             var items = await _database.QueryAsync<T>(
-                query + " OFFSET @Offset LIMIT @PageSize", sqlParameters, cancellationToken);
+                query + " OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY", sqlParameters, cancellationToken);
             var total = await _database.ExecuteScalarAsync<int>(
                 countQuery, parameters, cancellationToken);
             return new SocietyPage<T>(items, page, pageSize, total);
@@ -703,11 +729,11 @@ namespace SmartSocietynet48.Infrastructure.Societies
                   (""Id"", ""AccessFailedCount"", ""ConcurrencyStamp"", ""Email"", ""EmailConfirmed"",
                    ""LockoutEnabled"", ""NormalizedEmail"", ""NormalizedUserName"", ""PasswordHash"",
                    ""PhoneNumberConfirmed"", ""SecurityStamp"", ""TwoFactorEnabled"", ""UserName"")
-                  VALUES (@Id, 0, @Stamp, @Email, FALSE, TRUE, @Normalized, @Normalized,
-                          @PasswordHash, FALSE, @SecurityStamp, FALSE, @Email)",
+                  VALUES (@Id, 0, @Stamp, @Email, 0, 1, @Normalized, @Normalized,
+                          @PasswordHash, 0, @SecurityStamp, 0, @Email)",
                 new
                 {
-                    Id = userId,
+                    Id = Guid.Parse(userId),
                     Stamp = Guid.NewGuid().ToString("N"),
                     Email = email,
                     Normalized = IdentityStore.Normalize(email),

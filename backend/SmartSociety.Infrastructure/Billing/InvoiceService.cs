@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Auditing;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Finance;
 using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Billing;
@@ -11,6 +12,7 @@ using SmartSociety.Domain.Notifications;
 using SmartSociety.Domain.Societies;
 using SmartSociety.Application.Payments;
 using SmartSociety.Infrastructure.Documents;
+using SmartSociety.Infrastructure.Finance;
 using SmartSociety.Infrastructure.Persistence;
 
 namespace SmartSociety.Infrastructure.Billing;
@@ -38,14 +40,16 @@ public sealed class InvoiceService(
         var basis = validated.Basis;
         var applicability = validated.Applicability;
         var quantitySource = validated.QuantitySource;
+        var category = request.Category.Trim();
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await LockAsync($"charge-rules:{societyId:D}", cancellationToken);
+        await LockAsync(FinancialLockResource.ChargeRules(societyId), cancellationToken);
         if (request.FlatId is not null && !await db.Flats.AnyAsync(
                 item => item.Id == request.FlatId && item.SocietyId == societyId, cancellationToken))
             throw new BillingValidationException("The flat does not belong to this society.");
         if (await db.ChargeRules.AnyAsync(item =>
-                item.SocietyId == societyId && item.Category == request.Category.Trim() &&
+                item.SocietyId == societyId && item.Category == category &&
+                EF.Functions.DataLength(item.Category) == EF.Functions.DataLength(category) &&
                 item.FlatId == request.FlatId && item.EffectiveFrom <= (request.EffectiveUntil ?? CivilDate.MaxValue) &&
                 (item.EffectiveUntil ?? CivilDate.MaxValue) >= request.EffectiveFrom, cancellationToken))
             throw new BillingValidationException("An overlapping effective rule exists for this category.");
@@ -53,7 +57,7 @@ public sealed class InvoiceService(
         var item = new ChargeRule
         {
             Id = Guid.NewGuid(), SocietyId = societyId, FlatId = request.FlatId,
-            Name = request.Name.Trim(), Category = request.Category.Trim(), Basis = basis,
+            Name = request.Name.Trim(), Category = category, Basis = basis,
             Rate = request.Rate, TaxRate = request.TaxRate, EffectiveFrom = request.EffectiveFrom,
             EffectiveUntil = request.EffectiveUntil, Version = 1,
             InvoiceGroup = request.InvoiceGroup.Trim(), Applicability = applicability,
@@ -80,18 +84,19 @@ public sealed class InvoiceService(
         CancellationToken cancellationToken)
     {
         request = workflows.ValidateBillingCycle(request);
+        var name = request.Name.Trim();
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await LockAsync($"billing-cycles:{societyId:D}", cancellationToken);
+        await LockAsync(FinancialLockResource.BillingCycles(societyId), cancellationToken);
         if (await db.BillingCycles.AnyAsync(item =>
                 item.SocietyId == societyId &&
-                (item.Name == request.Name.Trim() ||
+                (item.Name == name && EF.Functions.DataLength(item.Name) == EF.Functions.DataLength(name) ||
                  item.StartDate <= request.EndDate && item.EndDate >= request.StartDate), cancellationToken))
             throw new BillingValidationException("The billing cycle name or period is already in use.");
 
         var item = new BillingCycle
         {
-            Id = Guid.NewGuid(), SocietyId = societyId, Name = request.Name.Trim(),
+            Id = Guid.NewGuid(), SocietyId = societyId, Name = name,
             StartDate = request.StartDate, EndDate = request.EndDate, DueDate = request.DueDate,
             CreatedAt = clock.UtcNow, CreatedBy = actorId
         };
@@ -186,7 +191,8 @@ public sealed class InvoiceService(
         if (filter.FlatId is not null)
             query = query.Where(item => item.invoice.FlatId == filter.FlatId);
         if (!string.IsNullOrWhiteSpace(filter.InvoiceGroup))
-            query = query.Where(item => item.invoice.InvoiceGroup == filter.InvoiceGroup);
+            query = query.Where(item => item.invoice.InvoiceGroup == filter.InvoiceGroup &&
+                EF.Functions.DataLength(item.invoice.InvoiceGroup) == EF.Functions.DataLength(filter.InvoiceGroup));
         if (filter.IssueMonth is not null || filter.IssueYear is not null)
         {
             var (start, end) = workflows.InvoiceIssuePeriod(filter);
@@ -255,7 +261,7 @@ public sealed class InvoiceService(
 
         foreach (var flatId in requested.OrderBy(id => id))
         {
-            await LockAsync($"financial-flat:{flatId:D}", cancellationToken);
+            await LockAsync(FinancialLockResource.Flat(flatId), cancellationToken);
             var flat = await db.Flats.SingleOrDefaultAsync(
                 item => item.Id == flatId && item.SocietyId == societyId, cancellationToken);
             if (flat is null)
@@ -266,7 +272,8 @@ public sealed class InvoiceService(
             }
             var existing = await db.Invoices.AsNoTracking().SingleOrDefaultAsync(item =>
                 item.SocietyId == societyId && item.FlatId == flatId && item.CycleId == cycleId &&
-                item.InvoiceGroup == invoiceGroup,
+                item.InvoiceGroup == invoiceGroup &&
+                EF.Functions.DataLength(item.InvoiceGroup) == EF.Functions.DataLength(invoiceGroup),
                 cancellationToken);
             if (existing is not null)
             {
@@ -368,6 +375,7 @@ public sealed class InvoiceService(
         var rules = await db.ChargeRules.AsNoTracking()
             .Where(item => item.SocietyId == societyId &&
                 item.InvoiceGroup == invoiceGroup &&
+                EF.Functions.DataLength(item.InvoiceGroup) == EF.Functions.DataLength(invoiceGroup) &&
                 (item.FlatId == null || item.FlatId == flatId) &&
                 item.EffectiveFrom <= cycle.StartDate &&
                 (item.EffectiveUntil == null || item.EffectiveUntil >= cycle.EndDate))
@@ -442,9 +450,8 @@ public sealed class InvoiceService(
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task LockAsync(string key, CancellationToken cancellationToken) =>
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken);
+    private Task LockAsync(string key, CancellationToken cancellationToken) =>
+        SqlServerFinancialLocks.AcquireAsync(db, key, cancellationToken);
 
     private CivilDate IndiaToday() => clock.IndiaToday();
 

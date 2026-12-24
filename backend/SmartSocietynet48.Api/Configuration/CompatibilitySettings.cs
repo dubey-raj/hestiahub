@@ -3,7 +3,8 @@ using System.Collections.Generic;
 using System.Configuration;
 using System.Linq;
 using System.Text;
-using Npgsql;
+using Microsoft.Data.SqlClient;
+using SmartSociety.Application.Infrastructure;
 using SmartSocietynet48.Infrastructure.Notifications;
 
 namespace SmartSocietynet48.Api.Configuration
@@ -68,14 +69,18 @@ namespace SmartSocietynet48.Api.Configuration
             if (string.IsNullOrWhiteSpace(ConnectionString))
                 throw new ConfigurationErrorsException(
                     "The Society database connection string is required.");
-            var database = new NpgsqlConnectionStringBuilder(ConnectionString);
-            if (database.IncludeErrorDetail || database.LogParameters)
+            var database = new SqlConnectionStringBuilder(ConnectionString);
+            if (database.IntegratedSecurity ||
+                string.IsNullOrWhiteSpace(database.UserID) ||
+                string.IsNullOrWhiteSpace(database.Password) ||
+                string.IsNullOrWhiteSpace(database.InitialCatalog) ||
+                string.IsNullOrWhiteSpace(database.DataSource))
                 throw new ConfigurationErrorsException(
-                    "PostgreSQL error detail and parameter logging must remain disabled.");
-            if (!IsLocalDatabaseHost(database.Host) &&
-                database.SslMode != Npgsql.SslMode.VerifyFull)
+                    "A SQL Server database and SQL login credentials are required.");
+            if (!SqlServerHost.IsLocal(database.DataSource) &&
+                (!(bool)database.Encrypt || database.TrustServerCertificate))
                 throw new ConfigurationErrorsException(
-                    "Remote PostgreSQL connections must use SSL Mode=VerifyFull.");
+                    "Remote SQL Server connections require encryption and a validated certificate.");
             if (Encoding.UTF8.GetByteCount(JwtSigningKey) < 32)
                 throw new ConfigurationErrorsException(
                     "The JWT signing key must contain at least 32 UTF-8 bytes.");
@@ -188,20 +193,5 @@ namespace SmartSocietynet48.Api.Configuration
                     normalized.EndsWith(">", StringComparison.Ordinal));
         }
 
-        private static bool IsLocalDatabaseHost(string hosts)
-        {
-            if (string.IsNullOrWhiteSpace(hosts))
-                return false;
-            foreach (var host in hosts.Split(
-                new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var value = host.Trim();
-                if (!string.Equals(value, "localhost", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(value, "127.0.0.1", StringComparison.Ordinal) &&
-                    !string.Equals(value, "::1", StringComparison.Ordinal))
-                    return false;
-            }
-            return true;
-        }
     }
 }

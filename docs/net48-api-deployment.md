@@ -15,7 +15,8 @@ scripts.
   Building the full solution requires all current
   project toolchains even though the published IIS artifact is net48-compatible.
 - A valid HTTPS certificate and an exact allowed frontend origin.
-- PostgreSQL connectivity using a least-privileged application account.
+- SQL Server 2022 or newer at database compatibility level 150 or newer,
+  using a least-privileged SQL login and the supported Microsoft.Data.SqlClient driver.
 - A persistent document root outside the IIS application directory.
 - Protected process configuration for issuer, audience, JWT signing key,
   antiforgery key, connection string, document root, allowed origins, and optional
@@ -28,10 +29,10 @@ scripts.
 - Do not install or publish `SmartSociety.Api` assemblies into the net48 application.
 - Do not apply EF Core migrations from `SmartSocietynet48.Api`.
 - Keep antiforgery and host-specific protection material separate.
-- Use HTTPS and database transport security in production. Remote PostgreSQL
-  connections require `SSL Mode=VerifyFull`.
-- Verify password hashes, JWT sessions, financial replay, documents, and audit writes
-  against the same synthetic test data before production enablement.
+- Use HTTPS and database transport security in production. Remote SQL Server
+  connections require encryption and validated server certificates.
+- Production remains blocked until the separately approved behavioral and
+  concurrency verification phase and all deployment prerequisites are complete.
 
 ## Build and publish
 
@@ -51,7 +52,7 @@ to `artifacts\SmartSocietynet48.Api`. Binaries are under `bin`; `Web.config` and
 `SmartSociety.Api` publish.
 
 Build and publish results alone do not demonstrate a configured IIS site or live
-PostgreSQL interoperability.
+SQL Server interoperability.
 
 ## Run locally in Visual Studio
 
@@ -61,7 +62,7 @@ trust the IIS Express development certificate if prompted. Supply the protected
 configuration below to the Visual Studio process before launching it, including
 an existing document directory outside the project. Restart Visual Studio after
 changing process environment variables. Endpoints are enabled in the committed
-configuration and require a compatible PostgreSQL schema. Set
+configuration and require a compatible SQL Server schema. Set
 `Authentication__EnableEndpoints=false` until the host is ready.
 
 Swagger is enabled in the committed configuration. Open
@@ -83,7 +84,7 @@ of `:` and take precedence where supported.
 
 | Value | Requirement |
 |---|---|
-| `ConnectionStrings__Society` | Supply only through the protected process environment. Use a least-privileged account and reject `Include Error Detail` or `Log Parameters`. Remote databases must use `SSL Mode=VerifyFull`. |
+| `ConnectionStrings__Society` | Supply only through the protected process environment with a least-privileged SQL login and password. Remote connections require `Encrypt=True;TrustServerCertificate=False` and a trusted, hostname-matching certificate. |
 | `Authentication__Issuer`, `Authentication__Audience` | Exact JWT issuer and audience used by the existing host. Do not add wildcard values. |
 | `Authentication__SigningKey` | Process-environment secret with at least 32 UTF-8 bytes. It must be the same logical key used for interoperable JWTs. |
 | `Authentication__AntiforgeryKey` | Process-environment secret with at least 32 UTF-8 bytes. Keep this host-specific, separate from JWT signing and ASP.NET Core data-protection material. Preserve it during recycles to avoid invalidating valid in-flight tokens; rotating it requires a coordinated restart. |
@@ -113,8 +114,7 @@ deployment logs.
 - Keep frontend static content outside or controlled separately from API
   authorization. The configured route fallback is only for navigation requests
   accepting HTML; `/api` paths remain API-only.
-- Verify the PostgreSQL server certificate chain and identity when using
-  `SSL Mode=VerifyFull`; a successful local connection is not evidence that remote
+- Verify the SQL Server certificate chain and identity; a successful local connection is not evidence that remote
   TLS is correctly configured.
 
 ## Logging and diagnostics
@@ -126,7 +126,7 @@ business event needed for accountability and must be protected like other
 personal data. Client errors are safe Problem Details responses without database
 or stack detail.
 
-IIS, Windows, ETW, Npgsql, and process-dump diagnostics are outside the
+IIS, Windows, ETW, SqlClient, and process-dump diagnostics are outside the
 application's privacy-safe logger and can contain sensitive material. Restrict
 their access, retention, and export. Investigate failures in those protected
 channels; do not enable database error detail or parameter logging to solve a

@@ -6,12 +6,14 @@ using SmartSociety.Application.Auditing;
 using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Payments;
 using SmartSociety.Application.Billing;
+using SmartSociety.Application.Finance;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Domain.Payments;
 using SmartSociety.Domain.Residents;
 using SmartSociety.Domain.Societies;
 using SmartSociety.Infrastructure.Documents;
+using SmartSociety.Infrastructure.Finance;
 using SmartSociety.Infrastructure.Persistence;
 
 namespace SmartSociety.Infrastructure.Payments;
@@ -54,10 +56,18 @@ public sealed class PaymentService(
             return null;
 
         await LockFlatAsync(paymentRequest.FlatId, cancellationToken);
+        await SqlServerFinancialLocks.AcquireAsync(
+            db, FinancialLockResource.PaymentRequest(societyId, paymentRequest.InvoiceId),
+            cancellationToken);
         paymentRequest = await paymentRequests.GetByReferenceAsync(
             societyId, request.RequestReference.Trim(), cancellationToken);
         if (paymentRequest is null)
             return null;
+        if (!paymentRequest.IsCurrent)
+            throw new PaymentValidationException("The UPI payment request is not current.");
+        if (request.Amount != decimal.Parse(
+                paymentRequest.Amount, NumberStyles.Number, CultureInfo.InvariantCulture))
+            throw new PaymentValidationException("The reconciled amount does not match the UPI request.");
 
         var payment = new CreatePayment(
             paymentRequest.FlatId, request.Amount, request.StatementDate, "UPI",
@@ -273,6 +283,9 @@ public sealed class PaymentService(
         if (request.Replacement is not null)
             workflows.ParseReplacement(request.Replacement, payment.FlatId);
         await LockFlatAsync(payment.FlatId, cancellationToken);
+        await db.Entry(payment).ReloadAsync(cancellationToken);
+        if (payment.Status != PaymentStatus.Recorded)
+            throw new PaymentValidationException("The payment has already been corrected.");
         if (await db.FinancialAdjustments.AnyAsync(item =>
                 item.SocietyId == societyId && item.OriginalPaymentId == payment.Id, cancellationToken))
             throw new PaymentValidationException("The payment has already been corrected.");
@@ -403,7 +416,9 @@ public sealed class PaymentService(
         }
         if (externalReference is not null &&
             await db.Payments.AnyAsync(item => item.SocietyId == societyId &&
-                item.ExternalReference == externalReference, cancellationToken))
+                item.ExternalReference == externalReference &&
+                EF.Functions.DataLength(item.ExternalReference) ==
+                    EF.Functions.DataLength(externalReference), cancellationToken))
             throw new DuplicatePaymentReferenceException(
                 "The bank transaction ID has already been recorded in this society.");
         await ApplyAvailableAdvanceAsync(societyId, request.FlatId, actorId, null, cancellationToken);
@@ -738,17 +753,16 @@ public sealed class PaymentService(
 
     private async Task LockFlatAsync(Guid flatId, CancellationToken cancellationToken)
     {
-        var key = $"financial-flat:{flatId:D}";
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken);
+        await SqlServerFinancialLocks.AcquireAsync(
+            db, FinancialLockResource.Flat(flatId), cancellationToken);
     }
 
     private async Task LockExternalReferenceAsync(
         Guid societyId, string externalReference, CancellationToken cancellationToken)
     {
-        var key = $"payment-external-reference:{societyId:D}:{externalReference}";
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken);
+        await SqlServerFinancialLocks.AcquireAsync(
+            db, FinancialLockResource.ExternalReference(societyId, externalReference),
+            cancellationToken);
     }
 
     private readonly record struct LedgerLine(InvoiceLine Item);

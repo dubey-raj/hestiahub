@@ -4,7 +4,7 @@ using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
-using Npgsql;
+using Microsoft.Data.SqlClient;
 using SmartSociety.Application.Infrastructure;
 using SmartSociety.Domain.Auditing;
 
@@ -15,17 +15,17 @@ namespace SmartSocietynet48.Infrastructure.Persistence
         private readonly string _connectionString;
         private readonly List<AuditEvent> _auditEvents = new List<AuditEvent>();
         private bool _disposed;
-        private NpgsqlTransaction _transaction;
+        private SqlTransaction _transaction;
 
         public DatabaseScope(string connectionString)
         {
             if (string.IsNullOrWhiteSpace(connectionString))
                 throw new ArgumentException("A database connection string is required.", nameof(connectionString));
             _connectionString = connectionString;
-            Connection = new NpgsqlConnection(connectionString);
+            Connection = new SqlConnection(connectionString);
         }
 
-        public NpgsqlConnection Connection { get; private set; }
+        public SqlConnection Connection { get; private set; }
 
         public IDbTransaction ActiveTransaction
         {
@@ -118,6 +118,20 @@ namespace SmartSocietynet48.Infrastructure.Persistence
             await OpenAsync(cancellationToken);
             return await Connection.ExecuteAsync(new CommandDefinition(
                 sql, parameters, _transaction, cancellationToken: cancellationToken));
+        }
+
+        public async Task AcquireFinancialLockAsync(string resource, CancellationToken cancellationToken)
+        {
+            if (_transaction == null)
+                throw new InvalidOperationException("An active financial transaction is required.");
+            await ExecuteAsync(
+                @"DECLARE @result int;
+                  EXEC @result = sys.sp_getapplock
+                      @Resource = @Resource, @LockMode = N'Exclusive',
+                      @LockOwner = N'Transaction', @DbPrincipal = N'public';
+                  IF @result < 0
+                      THROW 51000, 'Unable to acquire financial transaction lock.', 1;",
+                new { Resource = resource }, cancellationToken);
         }
 
         public async Task<T> ExecuteScalarAsync<T>(string sql, object parameters, CancellationToken cancellationToken)

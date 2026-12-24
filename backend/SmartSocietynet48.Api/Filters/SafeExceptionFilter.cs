@@ -2,7 +2,7 @@ using System;
 using System.Net;
 using System.Net.Http;
 using System.Web.Http.Filters;
-using Npgsql;
+using Microsoft.Data.SqlClient;
 using SmartSociety.Application.Billing;
 using SmartSociety.Application.Payments;
 using SmartSociety.Application.Reports;
@@ -32,7 +32,7 @@ namespace SmartSocietynet48.Api.Filters
                     context.Request, exception, "ValidationFailed");
                 return;
             }
-            if (exception is NpgsqlException || exception is TimeoutException)
+            if (exception is SqlException || exception is TimeoutException)
             {
                 context.Response = HttpsHandler.Problem(
                     HttpStatusCode.ServiceUnavailable,

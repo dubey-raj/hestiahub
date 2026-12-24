@@ -199,7 +199,7 @@ namespace SmartSocietynet48.Infrastructure.Reports
                   WHERE o.""SocietyId"" = @SocietyId AND r.""UserId"" = @UserId
                     AND r.""Status"" = 'Active' AND o.""EffectiveFrom"" <= @Today
                     AND (o.""EffectiveUntil"" IS NULL OR o.""EffectiveUntil"" >= @Today)",
-                new { SocietyId = societyId, UserId = userId, Today = today },
+                new { SocietyId = societyId, UserId = Guid.Parse(userId), Today = today },
                 cancellationToken);
             var flatIds = ownerships.Select(item => item.FlatId).Distinct().ToList();
             var invoices = (await ActiveInvoiceLedgerAsync(
@@ -321,7 +321,7 @@ namespace SmartSocietynet48.Infrastructure.Reports
                     break;
                 case "payment-history":
                     foreach (var row in await _database.QueryAsync<PaymentHistoryRow>(
-                        @"SELECT p.""Id""::text AS ""PaymentId"", b.""Name"" AS ""BuildingName"",
+                        @"SELECT LOWER(CONVERT(nvarchar(36), p.""Id"")) AS ""PaymentId"", b.""Name"" AS ""BuildingName"",
                                  w.""Name"" AS ""WingName"", f.""Identifier"" AS ""FlatIdentifier"",
                                  p.""PaymentDate"", p.""Amount"", p.""Mode"",
                                  p.""PayerReference"", COALESCE(p.""ExternalReference"", '') AS ""ExternalReference"",
@@ -364,8 +364,11 @@ namespace SmartSocietynet48.Infrastructure.Reports
                             AND o.""MoveInDate"" <= @AsOf
                             AND (o.""MoveOutDate"" IS NULL OR o.""MoveOutDate"" >= @From)
                           WHERE f.""SocietyId"" = @SocietyId
-                          GROUP BY b.""Name"", w.""Name"", f.""Identifier"", f.""Type"", f.""Area"",
-                                   f.""OccupancyStatus""",
+                          GROUP BY b.""Name"", DATALENGTH(b.""Name""),
+                                   w.""Name"", DATALENGTH(w.""Name""),
+                                   f.""Identifier"", DATALENGTH(f.""Identifier""),
+                                   f.""Type"", DATALENGTH(f.""Type""), f.""Area"",
+                                   f.""OccupancyStatus"", DATALENGTH(f.""OccupancyStatus"")",
                         new { SocietyId = societyId, AsOf = asOf, From = from },
                         cancellationToken))
                         rows.Add(Row(
@@ -660,12 +663,12 @@ namespace SmartSocietynet48.Infrastructure.Reports
             var start = new CivilDate(selected, startMonth, 1);
             var end = start.AddYears(1);
             var totals = await _database.QueryAsync<AnnualPaymentRow>(
-                @"SELECT ""FlatId"", EXTRACT(MONTH FROM ""PaymentDate"")::int AS ""Month"",
+                @"SELECT ""FlatId"", DATEPART(MONTH, ""PaymentDate"") AS ""Month"",
                          SUM(""Amount"") AS ""Amount""
                   FROM ""Payments""
                   WHERE ""SocietyId"" = @SocietyId AND ""Status"" = 'Recorded'
                     AND ""PaymentDate"" >= @Start AND ""PaymentDate"" < @End
-                  GROUP BY ""FlatId"", EXTRACT(MONTH FROM ""PaymentDate"")",
+                  GROUP BY ""FlatId"", DATEPART(MONTH, ""PaymentDate"")",
                 new { SocietyId = societyId, Start = start, End = end },
                 cancellationToken);
             var amountByFlatMonth = totals.ToDictionary(

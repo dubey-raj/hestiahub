@@ -62,6 +62,7 @@ namespace SmartSocietynet48.Api.Infrastructure
                 Database, Audit, Clock, BillingWorkflows, settings.UpiRecipientVpa);
             Payments = new PaymentStore(
                 Database, Audit, Clock, PaymentWorkflows, Billing, Billing);
+            Billing.SetAdvanceAllocator(Payments);
             Reports = new ReportStore(
                 Database, Clock, ReportWorkflows, Billing);
             Email = new EmailNotificationSender(settings.Smtp, Database);

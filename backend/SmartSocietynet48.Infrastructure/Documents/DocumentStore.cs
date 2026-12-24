@@ -123,7 +123,8 @@ namespace SmartSocietynet48.Infrastructure.Documents
             var row = await _database.QuerySingleOrDefaultAsync<DocumentRow>(
                 @"SELECT ""Id"", ""SocietyId"", ""FileName"", ""MediaType"",
                          ""Size"", ""StorageName""
-                  FROM ""Documents"" WHERE ""StorageName"" = @StorageName",
+                  FROM ""Documents"" WHERE ""StorageName"" = @StorageName
+                    AND DATALENGTH(""StorageName"") = DATALENGTH(@StorageName)",
                 new { StorageName = storageName }, cancellationToken);
             if (row == null)
                 return;
@@ -167,7 +168,19 @@ namespace SmartSocietynet48.Infrastructure.Documents
                        ""MediaType"", ""Size"", ""StorageName"", ""UploadedBy"", ""UploadedAt"")
                       VALUES (@Id, @SocietyId, @OwnerType, @OwnerId, @FileName,
                               @MediaType, @Size, @StorageName, @UploadedBy, @UploadedAt)",
-                    document, cancellationToken);
+                    new
+                    {
+                        document.Id,
+                        document.SocietyId,
+                        document.OwnerType,
+                        document.OwnerId,
+                        document.FileName,
+                        document.MediaType,
+                        document.Size,
+                        document.StorageName,
+                        UploadedBy = Guid.Parse(document.UploadedBy),
+                        document.UploadedAt
+                    }, cancellationToken);
                 _audit.Stage(new AuditEvent
                 {
                     Id = Guid.NewGuid(),

@@ -53,7 +53,10 @@ public sealed class SocietyAccessReader(
                 membership.SocietyId == request.SocietyId &&
                 membership.Status == SocietyMembershipStatus.Active &&
                 assignment.Role != SocietyRoleNames.PlatformAdministrator &&
-                permission.Resource == request.Resource && permission.Action == request.Action
+                permission.Resource == request.Resource &&
+                EF.Functions.DataLength(permission.Resource) == EF.Functions.DataLength(request.Resource) &&
+                permission.Action == request.Action &&
+                EF.Functions.DataLength(permission.Action) == EF.Functions.DataLength(request.Action)
             select new SocietyRoleWindow(
                 membership.SocietyId,
                 assignment.Role,

@@ -52,14 +52,74 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
     public DbSet<FinancialAdjustmentAllocation> FinancialAdjustmentAllocations =>
         Set<FinancialAdjustmentAllocation>();
 
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Properties<CivilDate>()
+            .HaveConversion<CivilDateConverter>()
+            .HaveColumnType("date");
+    }
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.HasDefaultSchema("dbo");
+        var identityIdConverter = new ValueConverter<string, Guid>(
+            value => Guid.Parse(value),
+            value => value.ToString("D"));
+        builder.Entity<IdentityUser>(entity =>
+        {
+            entity.Property(user => user.Id).HasConversion(identityIdConverter);
+            entity.Property<int?>("NormalizedUserNameByteLength")
+                .HasComputedColumnSql("DATALENGTH([NormalizedUserName])", stored: true);
+            var nameIndex = entity.Metadata.FindIndex(
+                entity.Metadata.FindProperty(nameof(IdentityUser.NormalizedUserName))!)!;
+            entity.Metadata.RemoveIndex(nameIndex);
+            entity.HasIndex(nameof(IdentityUser.NormalizedUserName), "NormalizedUserNameByteLength")
+                .HasDatabaseName("UserNameIndex")
+                .IsUnique()
+                .HasFilter("[NormalizedUserName] IS NOT NULL");
+        });
+        builder.Entity<IdentityRole>(entity =>
+        {
+            entity.Property(role => role.Id).HasConversion(identityIdConverter);
+            entity.Property<int?>("NormalizedNameByteLength")
+                .HasComputedColumnSql("DATALENGTH([NormalizedName])", stored: true);
+            var nameIndex = entity.Metadata.FindIndex(
+                entity.Metadata.FindProperty(nameof(IdentityRole.NormalizedName))!)!;
+            entity.Metadata.RemoveIndex(nameIndex);
+            entity.HasIndex(nameof(IdentityRole.NormalizedName), "NormalizedNameByteLength")
+                .HasDatabaseName("RoleNameIndex")
+                .IsUnique()
+                .HasFilter("[NormalizedName] IS NOT NULL");
+        });
+        builder.Entity<IdentityUserLogin<string>>(entity =>
+        {
+            entity.ToTable(table => table.HasCheckConstraint(
+                "CK_AspNetUserLogins_EncodedKeys",
+                "RIGHT([LoginProvider], 1) = NCHAR(1) AND RIGHT([ProviderKey], 1) = NCHAR(1)"));
+            entity.Property(login => login.LoginProvider)
+                .HasConversion<IdentityProviderKeyConverter>().HasMaxLength(129);
+            entity.Property(login => login.ProviderKey)
+                .HasConversion<IdentityProviderKeyConverter>().HasMaxLength(129);
+        });
+        builder.Entity<IdentityUserToken<string>>(entity =>
+        {
+            entity.ToTable(table => table.HasCheckConstraint(
+                "CK_AspNetUserTokens_EncodedKeys",
+                "RIGHT([LoginProvider], 1) = NCHAR(1) AND RIGHT([Name], 1) = NCHAR(1)"));
+            entity.Property(token => token.LoginProvider)
+                .HasConversion<IdentityProviderKeyConverter>().HasMaxLength(129);
+            entity.Property(token => token.Name)
+                .HasConversion<IdentityProviderKeyConverter>().HasMaxLength(129);
+        });
+
         builder.Entity<RefreshSession>(entity =>
         {
             entity.HasKey(session => session.Id);
             entity.Property(session => session.TokenHash).HasMaxLength(64).IsRequired();
-            entity.HasIndex(session => session.TokenHash).IsUnique();
+            entity.Property<int>("TokenHashByteLength")
+                .HasComputedColumnSql("DATALENGTH([TokenHash])", stored: true);
+            entity.HasIndex(nameof(RefreshSession.TokenHash), "TokenHashByteLength").IsUnique();
             entity.HasOne<IdentityUser>().WithMany().HasForeignKey(session => session.UserId);
         });
         builder.Entity<Society>(entity =>
@@ -74,7 +134,8 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         {
             entity.ToTable(table => table.HasCheckConstraint(
                 "CK_SocietyMembership_Status",
-                "\"Status\" IN ('Active', 'Suspended', 'Ended')"));
+                "\"Status\" IN ('Active', 'Suspended', 'Ended') AND " +
+                "DATALENGTH(\"Status\") = DATALENGTH(RTRIM(\"Status\"))"));
             entity.HasKey(membership => membership.Id);
             entity.Property(membership => membership.UserId).IsRequired();
             entity.Property(membership => membership.Status).HasConversion<string>().IsRequired();
@@ -94,10 +155,11 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                 table.HasCheckConstraint(
                     "CK_SocietyRoleAssignment_Role",
                     "\"Role\" IN ('SocietyAdministrator', 'Treasurer', 'CommitteeMember', " +
-                    "'FlatOwner', 'Tenant', 'MaintenanceStaff')");
+                    "'FlatOwner', 'Tenant', 'MaintenanceStaff') AND " +
+                    "DATALENGTH(\"Role\") = DATALENGTH(RTRIM(\"Role\"))");
             });
             entity.HasKey(assignment => assignment.Id);
-            entity.Property(assignment => assignment.Role).IsRequired();
+            entity.Property(assignment => assignment.Role).HasMaxLength(50).IsRequired();
             entity.HasIndex(assignment => new { assignment.MembershipId, assignment.Role, assignment.EffectiveFrom })
                 .IsUnique();
             entity.HasOne<SocietyMembership>().WithMany().HasForeignKey(assignment => assignment.MembershipId)
@@ -108,13 +170,20 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.ToTable(table => table.HasCheckConstraint(
                 "CK_RolePermission_Role",
                 "\"Role\" IN ('SocietyAdministrator', 'Treasurer', 'CommitteeMember', " +
-                "'FlatOwner', 'Tenant', 'MaintenanceStaff')"));
+                "'FlatOwner', 'Tenant', 'MaintenanceStaff') AND " +
+                "DATALENGTH(\"Role\") = DATALENGTH(RTRIM(\"Role\"))"));
             entity.HasKey(permission => permission.Id);
-            entity.Property(permission => permission.Role).IsRequired();
-            entity.Property(permission => permission.Resource).IsRequired();
-            entity.Property(permission => permission.Action).IsRequired();
-            entity.HasIndex(permission => new
-                { permission.SocietyId, permission.Role, permission.Resource, permission.Action }).IsUnique();
+            entity.Property(permission => permission.Role).HasMaxLength(50).IsRequired();
+            entity.Property(permission => permission.Resource).HasMaxLength(100).IsRequired();
+            entity.Property(permission => permission.Action).HasMaxLength(50).IsRequired();
+            entity.Property<int>("ResourceByteLength")
+                .HasComputedColumnSql("DATALENGTH([Resource])", stored: true);
+            entity.Property<int>("ActionByteLength")
+                .HasComputedColumnSql("DATALENGTH([Action])", stored: true);
+            entity.HasIndex(nameof(RolePermission.SocietyId), nameof(RolePermission.Role),
+                    nameof(RolePermission.Resource), nameof(RolePermission.Action),
+                    "ResourceByteLength", "ActionByteLength")
+                .IsUnique();
             entity.HasOne<Society>().WithMany().HasForeignKey(permission => permission.SocietyId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
@@ -122,7 +191,9 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         {
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Name).HasMaxLength(200).IsRequired();
-            entity.HasIndex(item => new { item.SocietyId, item.Name }).IsUnique();
+            entity.Property<int>("NameByteLength")
+                .HasComputedColumnSql("DATALENGTH([Name])", stored: true);
+            entity.HasIndex(nameof(Building.SocietyId), nameof(Building.Name), "NameByteLength").IsUnique();
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
             entity.HasOne<Society>().WithMany().HasForeignKey(item => item.SocietyId)
                 .OnDelete(DeleteBehavior.Restrict);
@@ -131,7 +202,9 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         {
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Name).HasMaxLength(200).IsRequired();
-            entity.HasIndex(item => new { item.BuildingId, item.Name }).IsUnique();
+            entity.Property<int>("NameByteLength")
+                .HasComputedColumnSql("DATALENGTH([Name])", stored: true);
+            entity.HasIndex(nameof(Wing.BuildingId), nameof(Wing.Name), "NameByteLength").IsUnique();
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
             entity.HasOne<Building>().WithMany()
                 .HasForeignKey(item => new { item.BuildingId, item.SocietyId })
@@ -144,7 +217,9 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         {
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Name).HasMaxLength(200).IsRequired();
-            entity.HasIndex(item => new { item.WingId, item.Name }).IsUnique();
+            entity.Property<int>("NameByteLength")
+                .HasComputedColumnSql("DATALENGTH([Name])", stored: true);
+            entity.HasIndex(nameof(Floor.WingId), nameof(Floor.Name), "NameByteLength").IsUnique();
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
             entity.HasOne<Wing>().WithMany()
                 .HasForeignKey(item => new { item.WingId, item.SocietyId })
@@ -161,11 +236,12 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                 table.HasCheckConstraint("CK_Flat_ParkingCount", "\"ParkingCount\" >= 0");
                 table.HasCheckConstraint(
                     "CK_Flat_SharedParkingAllocation",
-                    "(\"UsesSharedParking\" = TRUE AND \"ParkingCount\" > 0) OR " +
-                    "(\"UsesSharedParking\" = FALSE AND \"ParkingCount\" = 0)");
+                    "(\"UsesSharedParking\" = 1 AND \"ParkingCount\" > 0) OR " +
+                    "(\"UsesSharedParking\" = 0 AND \"ParkingCount\" = 0)");
                 table.HasCheckConstraint(
                     "CK_Flat_OccupancyStatus",
-                    "\"OccupancyStatus\" IN ('Vacant', 'OwnerOccupied', 'TenantOccupied')");
+                    "\"OccupancyStatus\" IN ('Vacant', 'OwnerOccupied', 'TenantOccupied') AND " +
+                    "DATALENGTH(\"OccupancyStatus\") = DATALENGTH(RTRIM(\"OccupancyStatus\"))");
             });
             entity.HasKey(item => item.Id);
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
@@ -175,7 +251,9 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.ParkingCount).IsRequired();
             entity.Property(item => item.UsesSharedParking).IsRequired();
             entity.Property(item => item.OccupancyStatus).HasConversion<string>().IsRequired();
-            entity.HasIndex(item => new { item.FloorId, item.Identifier }).IsUnique();
+            entity.Property<int>("IdentifierByteLength")
+                .HasComputedColumnSql("DATALENGTH([Identifier])", stored: true);
+            entity.HasIndex(nameof(Flat.FloorId), nameof(Flat.Identifier), "IdentifierByteLength").IsUnique();
             entity.HasOne<Floor>().WithMany()
                 .HasForeignKey(item => new { item.FloorId, item.SocietyId })
                 .HasPrincipalKey(item => new { item.Id, item.SocietyId })
@@ -186,7 +264,8 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         builder.Entity<Resident>(entity =>
         {
             entity.ToTable(table => table.HasCheckConstraint(
-                "CK_Resident_Status", "\"Status\" IN ('Active', 'Inactive')"));
+                "CK_Resident_Status", "\"Status\" IN ('Active', 'Inactive') AND " +
+                "DATALENGTH(\"Status\") = DATALENGTH(RTRIM(\"Status\"))"));
             entity.HasKey(item => item.Id);
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
             entity.Property(item => item.FullName).HasMaxLength(200).IsRequired();
@@ -255,7 +334,15 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.Subject).HasMaxLength(100).IsRequired();
             entity.Property(item => item.PermittedField).HasMaxLength(100).IsRequired();
             entity.Property(item => item.AudienceRole).HasMaxLength(100).IsRequired();
-            entity.HasIndex(item => new { item.SocietyId, item.Subject, item.PermittedField, item.AudienceRole })
+            entity.Property<int>("SubjectByteLength")
+                .HasComputedColumnSql("DATALENGTH([Subject])", stored: true);
+            entity.Property<int>("PermittedFieldByteLength")
+                .HasComputedColumnSql("DATALENGTH([PermittedField])", stored: true);
+            entity.Property<int>("AudienceRoleByteLength")
+                .HasComputedColumnSql("DATALENGTH([AudienceRole])", stored: true);
+            entity.HasIndex(nameof(DirectoryVisibility.SocietyId), nameof(DirectoryVisibility.Subject),
+                    nameof(DirectoryVisibility.PermittedField), nameof(DirectoryVisibility.AudienceRole),
+                    "SubjectByteLength", "PermittedFieldByteLength", "AudienceRoleByteLength")
                 .IsUnique();
             entity.HasOne<Society>().WithMany().HasForeignKey(item => item.SocietyId)
                 .OnDelete(DeleteBehavior.Restrict);
@@ -268,7 +355,9 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.MediaType).HasMaxLength(100).IsRequired();
             entity.Property(item => item.StorageName).HasMaxLength(255).IsRequired();
             entity.Property(item => item.UploadedBy).IsRequired();
-            entity.HasIndex(item => item.StorageName).IsUnique();
+            entity.Property<int>("StorageNameByteLength")
+                .HasComputedColumnSql("DATALENGTH([StorageName])", stored: true);
+            entity.HasIndex(nameof(Document.StorageName), "StorageNameByteLength").IsUnique();
             entity.HasOne<Society>().WithMany().HasForeignKey(item => item.SocietyId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<IdentityUser>().WithMany().HasForeignKey(item => item.UploadedBy)
@@ -278,7 +367,8 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         {
             entity.ToTable(table => table.HasCheckConstraint(
                 "CK_AuditEvent_Outcome",
-                "\"Outcome\" IN ('Allowed', 'Denied', 'Succeeded', 'Failed')"));
+                "\"Outcome\" IN ('Allowed', 'Denied', 'Succeeded', 'Failed') AND " +
+                "DATALENGTH(\"Outcome\") = DATALENGTH(RTRIM(\"Outcome\"))"));
             entity.HasKey(auditEvent => auditEvent.Id);
             entity.Property(auditEvent => auditEvent.Action).IsRequired();
             entity.Property(auditEvent => auditEvent.ResourceType).IsRequired();
@@ -289,13 +379,17 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         {
             entity.HasKey(submission => submission.Id);
             entity.Property(submission => submission.ActorId).IsRequired();
-            entity.Property(submission => submission.Operation).IsRequired();
-            entity.Property(submission => submission.SubmissionIdentifier).IsRequired();
+            entity.Property(submission => submission.Operation).HasMaxLength(100).IsRequired();
+            entity.Property(submission => submission.SubmissionIdentifier).HasMaxLength(200).IsRequired();
             entity.Property(submission => submission.RequestFingerprint).HasMaxLength(64).IsRequired();
-            entity.HasIndex(submission => new
-            {
-                submission.SocietyId, submission.ActorId, submission.Operation, submission.SubmissionIdentifier
-            }).IsUnique();
+            entity.Property<int>("OperationByteLength")
+                .HasComputedColumnSql("DATALENGTH([Operation])", stored: true);
+            entity.Property<int>("SubmissionIdentifierByteLength")
+                .HasComputedColumnSql("DATALENGTH([SubmissionIdentifier])", stored: true);
+            entity.HasIndex(nameof(FinancialSubmission.SocietyId), nameof(FinancialSubmission.ActorId),
+                    nameof(FinancialSubmission.Operation), nameof(FinancialSubmission.SubmissionIdentifier),
+                    "OperationByteLength", "SubmissionIdentifierByteLength")
+                .IsUnique();
             entity.HasOne<Society>().WithMany().HasForeignKey(submission => submission.SocietyId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<IdentityUser>().WithMany().HasForeignKey(submission => submission.ActorId)
@@ -392,7 +486,10 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.Name).HasMaxLength(100).IsRequired();
             entity.Property(item => item.CreatedBy).IsRequired();
             entity.HasIndex(item => new { item.SocietyId, item.StartDate, item.EndDate }).IsUnique();
-            entity.HasIndex(item => new { item.SocietyId, item.Name }).IsUnique();
+            entity.Property<int>("NameByteLength")
+                .HasComputedColumnSql("DATALENGTH([Name])", stored: true);
+            entity.HasIndex(nameof(BillingCycle.SocietyId), nameof(BillingCycle.Name), "NameByteLength")
+                .IsUnique();
             entity.HasOne<Society>().WithMany().HasForeignKey(item => item.SocietyId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<IdentityUser>().WithMany().HasForeignKey(item => item.CreatedBy)
@@ -412,7 +509,11 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.TaxTotal).HasPrecision(18, 2).IsRequired();
             entity.Property(item => item.Total).HasPrecision(18, 2).IsRequired();
             entity.Property(item => item.CreatedBy).IsRequired();
-            entity.HasIndex(item => new { item.SocietyId, item.FlatId, item.CycleId, item.InvoiceGroup }).IsUnique();
+            entity.Property<int>("InvoiceGroupByteLength")
+                .HasComputedColumnSql("DATALENGTH([InvoiceGroup])", stored: true);
+            entity.HasIndex(nameof(Invoice.SocietyId), nameof(Invoice.FlatId), nameof(Invoice.CycleId),
+                    nameof(Invoice.InvoiceGroup), "InvoiceGroupByteLength")
+                .IsUnique();
             entity.HasIndex(item => new { item.SocietyId, item.IssueDate });
             entity.HasOne<Flat>().WithMany()
                 .HasForeignKey(item => new { item.FlatId, item.SocietyId })
@@ -435,7 +536,7 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                     "CK_InvoicePaymentRequest_Currency", "\"Currency\" = 'INR'");
                 table.HasCheckConstraint(
                     "CK_InvoicePaymentRequest_Superseded",
-                    "\"IsCurrent\" = TRUE OR \"SupersededAt\" IS NOT NULL");
+                    "\"IsCurrent\" = 1 OR \"SupersededAt\" IS NOT NULL");
             });
             entity.HasKey(item => item.Id);
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
@@ -444,10 +545,14 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.Currency).HasMaxLength(3).IsRequired();
             entity.Property(item => item.RecipientVpa).HasMaxLength(255).IsRequired();
             entity.Property(item => item.CreatedAt).IsRequired();
-            entity.HasIndex(item => new { item.SocietyId, item.Reference }).IsUnique();
+            entity.Property<int>("ReferenceByteLength")
+                .HasComputedColumnSql("DATALENGTH([Reference])", stored: true);
+            entity.HasIndex(nameof(InvoicePaymentRequest.SocietyId), nameof(InvoicePaymentRequest.Reference),
+                    "ReferenceByteLength")
+                .IsUnique();
             entity.HasIndex(item => new { item.SocietyId, item.InvoiceId })
                 .IsUnique()
-                .HasFilter("\"IsCurrent\" = TRUE");
+                .HasFilter("\"IsCurrent\" = 1");
             entity.HasOne<Invoice>().WithMany()
                 .HasForeignKey(item => new { item.InvoiceId, item.SocietyId })
                 .HasPrincipalKey(item => new { item.Id, item.SocietyId })
@@ -470,7 +575,11 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.Amount).HasPrecision(18, 2).IsRequired();
             entity.Property(item => item.TaxRate).HasPrecision(7, 4).IsRequired();
             entity.Property(item => item.TaxAmount).HasPrecision(18, 2).IsRequired();
-            entity.HasIndex(item => new { item.InvoiceId, item.Category, item.RuleId }).IsUnique();
+            entity.Property<int>("CategoryByteLength")
+                .HasComputedColumnSql("DATALENGTH([Category])", stored: true);
+            entity.HasIndex(nameof(InvoiceLine.InvoiceId), nameof(InvoiceLine.Category),
+                    nameof(InvoiceLine.RuleId), "CategoryByteLength")
+                .IsUnique();
             entity.HasOne<Invoice>().WithMany()
                 .HasForeignKey(item => new { item.InvoiceId, item.SocietyId })
                 .HasPrincipalKey(item => new { item.Id, item.SocietyId })
@@ -492,10 +601,14 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.DeliveryState).HasConversion<string>().IsRequired();
             entity.HasIndex(item => new
                 { item.SocietyId, item.RecipientUserId, item.CreatedAt });
-            entity.HasIndex(item => new
-                { item.RecipientUserId, item.EventType, item.RelatedInvoiceId }).IsUnique();
-            entity.HasIndex(item => new
-                { item.RecipientUserId, item.EventType, item.RelatedPaymentId }).IsUnique();
+            entity.Property<int>("EventTypeByteLength")
+                .HasComputedColumnSql("DATALENGTH([EventType])", stored: true);
+            entity.HasIndex(nameof(Notification.RecipientUserId), nameof(Notification.EventType),
+                    nameof(Notification.RelatedInvoiceId), "EventTypeByteLength")
+                .IsUnique();
+            entity.HasIndex(nameof(Notification.RecipientUserId), nameof(Notification.EventType),
+                    nameof(Notification.RelatedPaymentId), "EventTypeByteLength")
+                .IsUnique();
             entity.HasOne<Society>().WithMany().HasForeignKey(item => item.SocietyId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<IdentityUser>().WithMany().HasForeignKey(item => item.RecipientUserId)
@@ -532,7 +645,8 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                 table.HasCheckConstraint("CK_Payment_Amount", "\"Amount\" > 0");
                 table.HasCheckConstraint("CK_Payment_Currency", "\"Currency\" = 'INR'");
                 table.HasCheckConstraint(
-                    "CK_Payment_Status", "\"Status\" IN ('Recorded', 'Reversed')");
+                    "CK_Payment_Status", "\"Status\" IN ('Recorded', 'Reversed') AND " +
+                    "DATALENGTH(\"Status\") = DATALENGTH(RTRIM(\"Status\"))");
             });
             entity.HasKey(item => item.Id);
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
@@ -545,7 +659,10 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.Status).HasConversion<string>().IsRequired();
             entity.Property(item => item.CreatedBy).IsRequired();
             entity.HasIndex(item => new { item.SocietyId, item.FlatId, item.PaymentDate, item.Id });
-            entity.HasIndex(item => new { item.SocietyId, item.ExternalReference })
+            entity.Property<int?>("ExternalReferenceByteLength")
+                .HasComputedColumnSql("DATALENGTH([ExternalReference])", stored: true);
+            entity.HasIndex(nameof(Payment.SocietyId), nameof(Payment.ExternalReference),
+                    "ExternalReferenceByteLength")
                 .IsUnique()
                 .HasFilter("\"ExternalReference\" IS NOT NULL");
             entity.HasOne<Society>().WithMany().HasForeignKey(item => item.SocietyId)
@@ -567,7 +684,8 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                     "CK_PaymentAllocation_Amounts",
                     "\"Amount\" > 0 AND \"Amount\" = \"LineAmount\" + \"TaxAmount\"");
                 table.HasCheckConstraint(
-                    "CK_PaymentAllocation_Source", "\"Source\" IN ('Payment', 'Advance')");
+                    "CK_PaymentAllocation_Source", "\"Source\" IN ('Payment', 'Advance') AND " +
+                    "DATALENGTH(\"Source\") = DATALENGTH(RTRIM(\"Source\"))");
             });
             entity.HasKey(item => item.Id);
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId, item.PaymentId });
@@ -612,7 +730,8 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                     "CK_AdvanceMovement_RunningBalance", "\"RunningBalance\" >= 0");
                 table.HasCheckConstraint(
                     "CK_AdvanceMovement_Kind",
-                    "\"Kind\" IN ('Credit', 'Consumption', 'Reversal')");
+                    "\"Kind\" IN ('Credit', 'Consumption', 'Reversal') AND " +
+                    "DATALENGTH(\"Kind\") = DATALENGTH(RTRIM(\"Kind\"))");
             });
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Amount).HasPrecision(18, 2).IsRequired();
@@ -693,37 +812,62 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
-        ConfigureCivilDateConversions(builder);
-    }
-
-    private static void ConfigureCivilDateConversions(ModelBuilder builder)
-    {
-        var civilDateConverter = new ValueConverter<CivilDate, DateOnly>(
-            value => new DateOnly(value.Year, value.Month, value.Day),
-            value => new CivilDate(value.Year, value.Month, value.Day));
-        var nullableCivilDateConverter = new ValueConverter<CivilDate?, DateOnly?>(
-            value => value.HasValue
-                ? new DateOnly(value.Value.Year, value.Value.Month, value.Value.Day)
-                : null,
-            value => value.HasValue
-                ? new CivilDate(value.Value.Year, value.Value.Month, value.Value.Day)
-                : null);
-
         foreach (var entityType in builder.Model.GetEntityTypes())
         {
-            foreach (var property in entityType.GetProperties())
+            foreach (var foreignKey in entityType.GetForeignKeys().Where(foreignKey =>
+                         foreignKey.PrincipalEntityType.ClrType == typeof(IdentityUser) ||
+                         foreignKey.PrincipalEntityType.ClrType == typeof(IdentityRole)))
             {
-                if (property.ClrType == typeof(CivilDate))
+                foreach (var property in foreignKey.Properties)
                 {
-                    property.SetValueConverter(civilDateConverter);
-                    property.SetColumnType("date");
-                }
-                else if (property.ClrType == typeof(CivilDate?))
-                {
-                    property.SetValueConverter(nullableCivilDateConverter);
-                    property.SetColumnType("date");
+                    property.SetValueConverter(identityIdConverter);
                 }
             }
+
+            foreach (var property in entityType.GetProperties().Where(property =>
+                         (property.ClrType == typeof(string) ||
+                          property.GetProviderClrType() == typeof(string)) &&
+                         property.GetValueConverter()?.ProviderClrType != typeof(Guid)))
+            {
+                property.SetCollation("Latin1_General_100_BIN2");
+            }
         }
+    }
+
+    private sealed class CivilDateConverter : ValueConverter<CivilDate, DateOnly>
+    {
+        public CivilDateConverter() : base(
+            value => new DateOnly(value.Year, value.Month, value.Day),
+            value => new CivilDate(value.Year, value.Month, value.Day))
+        {
+        }
+    }
+
+    private sealed class IdentityProviderKeyConverter : ValueConverter<string, string>
+    {
+        public IdentityProviderKeyConverter() : base(
+            value => EncodeIdentityProviderKey(value),
+            value => DecodeIdentityProviderKey(value))
+        {
+        }
+    }
+
+    private static string EncodeIdentityProviderKey(string value)
+    {
+        if (value.Length > 128)
+        {
+            throw new InvalidOperationException(
+                "Identity provider and token key values cannot exceed 128 characters.");
+        }
+        return value + "\u0001";
+    }
+
+    private static string DecodeIdentityProviderKey(string value)
+    {
+        if (!value.EndsWith("\u0001", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("An Identity provider key has an invalid database encoding.");
+        }
+        return value.Substring(0, value.Length - 1);
     }
 }

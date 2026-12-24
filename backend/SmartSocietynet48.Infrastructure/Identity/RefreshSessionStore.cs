@@ -26,7 +26,7 @@ namespace SmartSocietynet48.Infrastructure.Identity
                 new
                 {
                     Id = id,
-                    request.UserId,
+                    UserId = Guid.Parse(request.UserId),
                     request.TokenHash,
                     request.ExpiresAt
                 }, cancellationToken);
@@ -43,11 +43,13 @@ namespace SmartSocietynet48.Infrastructure.Identity
                 @"UPDATE ""RefreshSessions""
                   SET ""TokenHash"" = @ReplacementTokenHash,
                       ""ExpiresAt"" = @ReplacementExpiresAt
+                  OUTPUT INSERTED.""Id"", LOWER(CONVERT(nvarchar(36), INSERTED.""UserId"")) AS ""UserId"",
+                         INSERTED.""TokenHash"", INSERTED.""ExpiresAt"", INSERTED.""RevokedAt""
                   WHERE ""Id"" = @SessionId
                     AND ""TokenHash"" = @CurrentTokenHash
+                    AND DATALENGTH(""TokenHash"") = DATALENGTH(@CurrentTokenHash)
                     AND ""RevokedAt"" IS NULL
-                    AND ""ExpiresAt"" > @Now
-                  RETURNING ""Id"", ""UserId"", ""TokenHash"", ""ExpiresAt"", ""RevokedAt""",
+                    AND ""ExpiresAt"" > @Now",
                 new
                 {
                     request.SessionId,
@@ -62,12 +64,15 @@ namespace SmartSocietynet48.Infrastructure.Identity
             string userId, string tokenHash, DateTimeOffset revokedAt,
             CancellationToken cancellationToken)
         {
+            if (!Guid.TryParse(userId, out var id))
+                return false;
             var updated = await _database.ExecuteAsync(
                 @"UPDATE ""RefreshSessions""
                   SET ""RevokedAt"" = @RevokedAt
                   WHERE ""UserId"" = @UserId AND ""TokenHash"" = @TokenHash
+                    AND DATALENGTH(""TokenHash"") = DATALENGTH(@TokenHash)
                     AND ""RevokedAt"" IS NULL",
-                new { UserId = userId, TokenHash = tokenHash, RevokedAt = revokedAt },
+                new { UserId = id, TokenHash = tokenHash, RevokedAt = revokedAt },
                 cancellationToken);
             return updated == 1;
         }
@@ -76,11 +81,13 @@ namespace SmartSocietynet48.Infrastructure.Identity
             Guid sessionId, string userId, DateTimeOffset asOf,
             CancellationToken cancellationToken)
         {
+            if (!Guid.TryParse(userId, out var id))
+                return false;
             var count = await _database.ExecuteScalarAsync<long>(
                 @"SELECT COUNT(*) FROM ""RefreshSessions""
                   WHERE ""Id"" = @SessionId AND ""UserId"" = @UserId
                     AND ""RevokedAt"" IS NULL AND ""ExpiresAt"" > @AsOf",
-                new { SessionId = sessionId, UserId = userId, AsOf = asOf },
+                new { SessionId = sessionId, UserId = id, AsOf = asOf },
                 cancellationToken);
             return count == 1;
         }
@@ -89,9 +96,10 @@ namespace SmartSocietynet48.Infrastructure.Identity
             string tokenHash, DateTimeOffset asOf, CancellationToken cancellationToken)
         {
             return _database.QuerySingleOrDefaultAsync<RefreshSessionRecord>(
-                @"SELECT ""Id"", ""UserId"", ""TokenHash"", ""ExpiresAt"", ""RevokedAt""
+                @"SELECT ""Id"", LOWER(CONVERT(nvarchar(36), ""UserId"")) AS ""UserId"", ""TokenHash"", ""ExpiresAt"", ""RevokedAt""
                   FROM ""RefreshSessions""
                   WHERE ""TokenHash"" = @TokenHash AND ""RevokedAt"" IS NULL
+                    AND DATALENGTH(""TokenHash"") = DATALENGTH(@TokenHash)
                     AND ""ExpiresAt"" > @AsOf",
                 new { TokenHash = tokenHash, AsOf = asOf }, cancellationToken);
         }

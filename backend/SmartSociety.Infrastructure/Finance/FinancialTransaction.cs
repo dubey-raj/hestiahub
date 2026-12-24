@@ -72,11 +72,19 @@ public sealed class EfFinancialTransactionStore(SocietyDbContext db)
         CancellationToken cancellationToken)
     {
         var id = Guid.NewGuid();
+        var actorId = Guid.Parse(scope.ActorId);
         return await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "FinancialSubmissions"
                 ("Id", "SocietyId", "ActorId", "Operation", "SubmissionIdentifier", "RequestFingerprint")
-            VALUES ({id}, {scope.SocietyId}, {scope.ActorId}, {scope.Operation}, {scope.SubmissionIdentifier}, {normalizedFingerprint})
-            ON CONFLICT ("SocietyId", "ActorId", "Operation", "SubmissionIdentifier") DO NOTHING
+            SELECT {id}, {scope.SocietyId}, {actorId}, {scope.Operation}, {scope.SubmissionIdentifier}, {normalizedFingerprint}
+            WHERE NOT EXISTS (
+                SELECT 1 FROM "FinancialSubmissions" WITH (UPDLOCK, HOLDLOCK)
+                WHERE "SocietyId" = {scope.SocietyId}
+                  AND "ActorId" = {actorId}
+                  AND "Operation" = {scope.Operation}
+                  AND DATALENGTH("Operation") = DATALENGTH({scope.Operation})
+                  AND "SubmissionIdentifier" = {scope.SubmissionIdentifier}
+                  AND DATALENGTH("SubmissionIdentifier") = DATALENGTH({scope.SubmissionIdentifier}))
             """, cancellationToken) == 1;
     }
 
@@ -88,7 +96,10 @@ public sealed class EfFinancialTransactionStore(SocietyDbContext db)
             item.SocietyId == scope.SocietyId &&
             item.ActorId == scope.ActorId &&
             item.Operation == scope.Operation &&
-            item.SubmissionIdentifier == scope.SubmissionIdentifier,
+            EF.Functions.DataLength(item.Operation) == EF.Functions.DataLength(scope.Operation) &&
+            item.SubmissionIdentifier == scope.SubmissionIdentifier &&
+            EF.Functions.DataLength(item.SubmissionIdentifier) ==
+                EF.Functions.DataLength(scope.SubmissionIdentifier),
             cancellationToken);
         return new FinancialSubmissionRecord(
             submission.Id,

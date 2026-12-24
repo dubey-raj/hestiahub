@@ -77,15 +77,20 @@ namespace SmartSocietynet48.Infrastructure.Finance
                 @"INSERT INTO ""FinancialSubmissions""
                   (""Id"", ""SocietyId"", ""ActorId"", ""Operation"",
                    ""SubmissionIdentifier"", ""RequestFingerprint"")
-                  VALUES (@Id, @SocietyId, @ActorId, @Operation,
-                          @SubmissionIdentifier, @RequestFingerprint)
-                  ON CONFLICT (""SocietyId"", ""ActorId"", ""Operation"",
-                               ""SubmissionIdentifier"") DO NOTHING",
+                  SELECT @Id, @SocietyId, @ActorId, @Operation,
+                         @SubmissionIdentifier, @RequestFingerprint
+                  WHERE NOT EXISTS (
+                      SELECT 1 FROM ""FinancialSubmissions"" WITH (UPDLOCK, HOLDLOCK)
+                      WHERE ""SocietyId"" = @SocietyId AND ""ActorId"" = @ActorId
+                        AND ""Operation"" = @Operation
+                        AND DATALENGTH(""Operation"") = DATALENGTH(@Operation)
+                        AND ""SubmissionIdentifier"" = @SubmissionIdentifier
+                        AND DATALENGTH(""SubmissionIdentifier"") = DATALENGTH(@SubmissionIdentifier))",
                 new
                 {
                     Id = id,
                     scope.SocietyId,
-                    scope.ActorId,
+                    ActorId = Guid.Parse(scope.ActorId),
                     scope.Operation,
                     scope.SubmissionIdentifier,
                     RequestFingerprint = normalizedFingerprint
@@ -103,8 +108,16 @@ namespace SmartSocietynet48.Infrastructure.Finance
                   WHERE ""SocietyId"" = @SocietyId
                     AND ""ActorId"" = @ActorId
                     AND ""Operation"" = @Operation
-                    AND ""SubmissionIdentifier"" = @SubmissionIdentifier",
-                scope, cancellationToken);
+                    AND DATALENGTH(""Operation"") = DATALENGTH(@Operation)
+                    AND ""SubmissionIdentifier"" = @SubmissionIdentifier
+                    AND DATALENGTH(""SubmissionIdentifier"") = DATALENGTH(@SubmissionIdentifier)",
+                new
+                {
+                    scope.SocietyId,
+                    ActorId = Guid.Parse(scope.ActorId),
+                    scope.Operation,
+                    scope.SubmissionIdentifier
+                }, cancellationToken);
         }
 
         public void Remove(Guid submissionId)

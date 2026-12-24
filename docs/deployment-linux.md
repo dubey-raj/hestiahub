@@ -1,11 +1,11 @@
 # Deploy in a Linux Container
 
-The root `Dockerfile` builds one application image containing the frontend and backend. A prepared Linux container host, approved specification, existing production-readiness review, and operator-managed PostgreSQL, storage, certificates and secrets are prerequisites.
+The root `Dockerfile` builds one application image containing the frontend and backend. A prepared Linux container host, approved specification, existing production-readiness review, and operator-managed SQL Server, storage, certificates and secrets are prerequisites.
 
 ## Prepare resources
 
 1. Provide a valid HTTPS certificate with private key for the public hostname. Direct Kestrel HTTPS is the supported baseline; do not require a separate proxy.
-2. Provide an external PostgreSQL service reachable from the container using a hostname that matches its server certificate. `localhost` inside the container refers to the container, not the database host. Configure production credentials, certificate verification and any required CA certificate as described in [shared operations](deployment-operations.md).
+2. Provide an external SQL Server service reachable from the container using a hostname that matches its server certificate. `localhost` inside the container refers to the container, not the database host. Configure production credentials, certificate verification and any required CA certificate as described in [shared operations](deployment-operations.md).
 3. Create persistent private host directories for documents and data-protection keys, and protect the data-protection certificate and HTTPS certificate. Grant the image's non-root application identity the minimum access needed. Keep all of these resources outside the image and application directory.
 4. Prepare a restricted runtime environment file or equivalent secret store. It must include the settings from [shared operations](deployment-operations.md), including the exact public HTTPS origin and allowed host, plus these container paths:
 
@@ -44,13 +44,13 @@ docker run --detach --name smart-society \
   smart-society:release
 ```
 
-If PostgreSQL requires a separate CA certificate file, mount it read-only and reference its container path in the protected connection configuration. Verify that every mount is accessible to the non-root identity; directory existence alone is insufficient. Use a valid external certificate and do not disable database or HTTPS certificate verification.
+Ensure the SQL Server certificate chain is trusted by the container's operating system. Verify that every mount is accessible to the non-root identity; directory existence alone is insufficient. Use a valid external certificate and do not disable database or HTTPS certificate verification.
 
 ## Review and replacement
 
 Inspect container status and protected diagnostics, then use the public HTTPS address to open the frontend, sign in with an authorized account and reach an authorized society record. Confirm the application sees HTTPS and the actual client IP. When replacing the container, attach the same protected document and key directories and the same required certificates and signing configuration; verify existing records and authorized documents remain available. Database updates remain explicit and separate.
 
-Keep the previous image and a coordinated recovery point. See [shared operations](deployment-operations.md) for missing-setting errors, dependency failures, migration, backup and recovery. Production access remains blocked until the existing readiness and security review is complete.
+Keep the previous image and a coordinated recovery point. See [shared operations](deployment-operations.md) for missing-setting errors, dependency failures, migration, backup and recovery. Production access remains blocked until the readiness and security review, confirmed SQL Server prerequisites, and separately approved behavioral and concurrency verification are complete.
 
 ## Implementation review
 
