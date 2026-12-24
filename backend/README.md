@@ -45,22 +45,21 @@ Framework 4.8 targeting/reference support and ASP.NET build support on the
 machine producing the IIS artifact. The existing API can still be restored and
 published directly with only its current .NET 10 dependency set.
 
-From this directory:
+From a Visual Studio Developer PowerShell in this directory:
 
 ```powershell
 dotnet tool restore
-dotnet build SmartSociety.sln -c Release
+msbuild SmartSociety.sln -restore -p:Configuration=Release
 dotnet publish .\SmartSociety.Api\SmartSociety.Api.csproj `
   -c Release -o ..\artifacts\SmartSociety.Api
-dotnet publish .\SmartSocietynet48.Api\SmartSocietynet48.Api.csproj `
-  -c Release /p:PublishProfile=Compatibility
+msbuild .\SmartSocietynet48.Api\SmartSocietynet48.Api.csproj `
+  -p:Configuration=Release -p:DeployOnBuild=true -p:PublishProfile=Compatibility
 ```
 
 The net48 `Compatibility` profile places its independent IIS output at
 `artifacts\SmartSocietynet48.Api`; the .NET 10 publish must remain separate.
-The 2026-12-24 Release build completed with zero warnings/errors, and both
-project-level publishes succeeded. The live manual host checks remain separate
-from those build results.
+Use Visual Studio MSBuild for the classic net48 web application. The live
+manual host checks remain separate from build and publish results.
 
 Provide the `ConnectionStrings__Society` environment variable through secure
 configuration before starting either API or invoking EF tooling. The existing API also
@@ -149,9 +148,11 @@ Launch-profile environment variables override matching variables in the parent s
 
 ### Swagger UI
 
-While the API runs in Development, open `https://localhost:5197/swagger` for the interactive
-API documentation. Swagger is unavailable outside Development. To call protected endpoints,
-use **Authorize** and enter an access token from login; do not share the token.
+Swagger is enabled in the committed configuration. Open `https://localhost:5197/swagger`
+for interactive API documentation, or set `Swagger__Enabled=false` to disable it.
+Swagger exposes API metadata without authentication; restrict access at the server or network
+in production. To call protected endpoints, use **Authorize** and enter an access token from
+login; do not share the token.
 
 Login, refresh, and logout also require antiforgery protection. In the same Swagger browser
 session, first execute `GET /api/v1/auth/antiforgery`, then copy its `requestToken` into the
@@ -182,9 +183,10 @@ Authentication cookies use `SameSite=Strict`, so the frontend must be served fro
 HTTPS origin. Proxy deployments must preserve the original HTTPS scheme through a trusted
 proxy configuration.
 
-Authentication endpoints are disabled by default. For local development only, set
-`ASPNETCORE_ENVIRONMENT=Development` and `Authentication__EnableUnverifiedEndpoints=true` to
-enable them. Production refuses the unverified option.
+Authentication endpoints are enabled in the committed configuration. Set
+`Authentication__EnableEndpoints=false` until deployment and security review are complete.
+For local development only, `Authentication__EnableUnverifiedEndpoints=true` is also
+available when `ASPNETCORE_ENVIRONMENT=Development`; production refuses that option.
 
 The owner selected direct HTTPS, metadata-only application logs, and a single-server general
 limit of 120 requests per IP per minute. Authentication routes retain their stricter limit of
@@ -217,7 +219,7 @@ These settings are safeguards, not proof of deployment readiness. Configure and 
 production environment before enabling the opt-in. The local `trust` database is for synthetic
 development data only.
 
-For deployment configuration, explicit migrations, coordinated backups, and recovery, see
+For deployment configuration, one-time production SQL scripts, coordinated backups, and recovery, see
 [`docs/deployment-operations.md`](../docs/deployment-operations.md). Deployment support does not
 replace the required production-readiness and security review.
 

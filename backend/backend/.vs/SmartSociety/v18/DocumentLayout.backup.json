@@ -3,6 +3,10 @@
   "WorkspaceRootPath": "C:\\Raj\\RnD\\scm\\backend\\",
   "Documents": [
     {
+      "AbsoluteMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsocietynet48.api\\smartsocietynet48.api.csproj||{04B8AB82-A572-4FEF-95CE-5222444B6B64}|",
+      "RelativeMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|solutionrelative:smartsocietynet48.api\\smartsocietynet48.api.csproj||{04B8AB82-A572-4FEF-95CE-5222444B6B64}|"
+    },
+    {
       "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\scm\\backend\\smartsociety.api\\smartsociety.api.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
       "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\smartsociety.api.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
     },
@@ -51,6 +55,19 @@
             {
               "$type": "Document",
               "DocumentIndex": 0,
+              "Title": "SmartSocietynet48.Api",
+              "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj",
+              "RelativeDocumentMoniker": "SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj",
+              "ToolTip": "C:\\Raj\\RnD\\scm\\backend\\SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj",
+              "RelativeToolTip": "SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2026-12-23T22:10:04.869Z",
+              "EditorCaption": "",
+              "OwnerCaption": "SmartSocietynet48.Api"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 1,
               "Title": "SmartSociety.Api",
               "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\SmartSociety.Api.csproj",
               "RelativeDocumentMoniker": "SmartSociety.Api\\SmartSociety.Api.csproj",
@@ -64,7 +81,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 8,
+              "DocumentIndex": 9,
               "Title": "SocietyProfileEndpoints.cs",
               "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
@@ -77,7 +94,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 6,
+              "DocumentIndex": 7,
               "Title": "SocietyEndpoints.cs",
               "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
@@ -90,7 +107,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 4,
+              "DocumentIndex": 5,
               "Title": "AuthEndpoints.cs",
               "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Auth\\AuthEndpoints.cs",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Auth\\AuthEndpoints.cs",
@@ -103,7 +120,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
+              "DocumentIndex": 2,
               "Title": "launchSettings.json",
               "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Properties\\launchSettings.json",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Properties\\launchSettings.json",
@@ -116,7 +133,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 2,
+              "DocumentIndex": 3,
               "Title": "Program.cs",
               "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Program.cs",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Program.cs",
@@ -129,7 +146,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 3,
+              "DocumentIndex": 4,
               "Title": "appsettings.json",
               "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\appsettings.json",
               "RelativeDocumentMoniker": "SmartSociety.Api\\appsettings.json",
@@ -142,7 +159,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 5,
+              "DocumentIndex": 6,
               "Title": "InvoiceEndpoints.cs",
               "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Billing\\InvoiceEndpoints.cs",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Billing\\InvoiceEndpoints.cs",
@@ -155,7 +172,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 7,
+              "DocumentIndex": 8,
               "Title": "PaymentEndpoints.cs",
               "DocumentMoniker": "C:\\Raj\\RnD\\scm\\backend\\SmartSociety.Api\\Payments\\PaymentEndpoints.cs",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Payments\\PaymentEndpoints.cs",

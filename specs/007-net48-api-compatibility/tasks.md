@@ -95,7 +95,7 @@
 ### Net48 Infrastructure
 
 - [X] T046 [P] [US1] Implement request-scoped Npgsql connection and unit-of-work services for `data-model.md (Runtime Infrastructure Adapter.Persistence owner, Runtime Infrastructure Adapter.Transaction scope)` in `backend/SmartSocietynet48.Infrastructure/Persistence/`.
-- [X] T047 [P] [US1] Implement read-only schema compatibility/version validation in `backend/SmartSocietynet48.Infrastructure/Persistence/SchemaCompatibilityCheck.cs`.
+- [X] T047 [P] [US1] Implement read-only schema compatibility/version validation. Superseded: the startup check was removed in favor of operator-verified production SQL scripts.
 - [X] T048 [P] [US1] Implement ASP.NET Core Identity-table reads, role lookups, lockout checks, and compatible password verification in `backend/SmartSocietynet48.Infrastructure/Identity/`.
 - [X] T049 [P] [US1] Implement atomic refresh-session create/rotate/revoke/read operations in `backend/SmartSocietynet48.Infrastructure/Identity/RefreshSessionStore.cs`.
 - [X] T050 [P] [US1] Implement the society, membership, permission, and premises data adapter in `backend/SmartSocietynet48.Infrastructure/Societies/SocietyStore.cs`.

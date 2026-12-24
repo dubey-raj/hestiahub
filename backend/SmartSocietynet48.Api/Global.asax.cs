@@ -1,14 +1,12 @@
 using System;
 using System.IO;
-using System.Threading;
 using System.Web;
 using System.Web.Http;
 using SmartSocietynet48.Api.Configuration;
-using SmartSocietynet48.Infrastructure.Persistence;
 
 namespace SmartSocietynet48.Api
 {
-    public sealed class WebApiApplication : HttpApplication
+    public class WebApiApplication : HttpApplication
     {
         public static CompatibilitySettings Settings { get; private set; }
 
@@ -16,20 +14,17 @@ namespace SmartSocietynet48.Api
         {
             Settings = CompatibilitySettings.Load(Server.MapPath("~"));
             GlobalConfiguration.Configure(WebApiConfig.Register);
-            if (Settings.EnableEndpoints)
-            {
-                using (var database = new DatabaseScope(Settings.ConnectionString))
-                {
-                    new SchemaCompatibilityCheck().ValidateAsync(
-                        database, CancellationToken.None).GetAwaiter().GetResult();
-                }
-            }
         }
 
         protected void Application_BeginRequest(object sender, EventArgs eventArgs)
         {
             var request = HttpContext.Current.Request;
             if (request.HttpMethod != "GET" && request.HttpMethod != "HEAD")
+                return;
+            var appPath = request.AppRelativeCurrentExecutionFilePath;
+            if (Settings.EnableEndpoints && SwaggerConfig.IsEnabled(Settings) &&
+                (string.Equals(appPath, "~/swagger", StringComparison.OrdinalIgnoreCase) ||
+                 appPath.StartsWith("~/swagger/", StringComparison.OrdinalIgnoreCase)))
                 return;
             if (request.Path.StartsWith("/api", StringComparison.OrdinalIgnoreCase))
                 return;

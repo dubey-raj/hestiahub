@@ -73,6 +73,11 @@
 
 ## PostgreSQL and migrations
 
+**Update**: Production schema changes use reviewed one-time SQL scripts.
+EF Core migrations are for development, and the net48 host no longer checks
+migration history or validates schema at startup. The following records the
+original decision and rationale.
+
 - **Decision**: Keep EF Core 10 and Npgsql migrations in the current Infrastructure as
   the sole schema authority. The net48 adapter uses parameterized Npgsql commands or
   a lightweight mapper against that schema and performs a read-only schema compatibility

@@ -26,49 +26,38 @@ Protect production credentials and private files with appropriate access control
 
 The application returns a safe error when dependencies fail. Production application logs include event, severity, exception type and trace metadata rather than message or exception details. Startup, IIS, container, migration-tool and database diagnostics are separate and may contain sensitive information; restrict access and sanitize them before sharing. Missing required configuration fails startup; correct the reported setting, then restart. An inaccessible database or document store requires operator intervention; do not replace or reset data to make startup appear successful.
 
-## Prepare a reviewed migration artifact
+## Apply reviewed one-time SQL scripts
 
 Database updates are **never** automatic at image build, application deployment, container creation, or startup. An authorized operator applies them separately after a coordinated backup and before activating a release.
 
-Use a controlled source workspace that contains no production secrets in application settings. From the repository root in an isolated PowerShell session with the .NET 10 SDK:
+EF Core migrations are for development databases. For production, obtain and
+review the release's one-time SQL scripts with the database administrator,
+including their ordering, compatibility with both hosts, and recovery procedure.
+Track script execution through the operator's approved deployment process; do
+not rely on EF migration history. After a coordinated backup and approval, use
+a separately authorized schema-management identity and a PostgreSQL client
+configured to stop on errors. For example:
 
 ```powershell
-Push-Location .\backend
-dotnet tool restore
-$env:ASPNETCORE_ENVIRONMENT = 'Development'
-$env:DOTNET_ENVIRONMENT = 'Development'
-$env:ConnectionStrings__Society = 'Host=127.0.0.1;Database=placeholder;Username=placeholder'
-$env:Authentication__Issuer = 'migration-artifact'
-$env:Authentication__Audience = 'migration-artifact'
-$env:Authentication__SigningKey = 'synthetic-only-012345678901234567890123456789'
-$env:Authentication__EnableEndpoints = 'false'
-$env:Authentication__EnableUnverifiedEndpoints = 'false'
-$env:AllowedOrigins__0 = 'https://localhost'
-New-Item -ItemType Directory -Path .\artifacts -Force | Out-Null
-dotnet tool run dotnet-ef migrations script --idempotent `
-  --project .\SmartSociety.Infrastructure\SmartSociety.Infrastructure.csproj `
-  --startup-project .\SmartSociety.Api\SmartSociety.Api.csproj `
-  --output .\artifacts\migrations.sql
-Pop-Location
+psql --set=ON_ERROR_STOP=1 --dbname="service=smart-society-schema" --file="<approved-release-script.sql>"
 ```
 
-These settings are synthetic and are only for generating SQL from the model; they must not be used to serve the application. Review the generated SQL, expected schema version, and release compatibility with the database administrator. Protect the script and tooling diagnostics. After a coordinated backup and approval, use a separately authorized schema-management identity to apply the reviewed script with the PostgreSQL client configured to stop on errors. For example, with an independently configured protected PostgreSQL service definition named `smart-society-migration`:
-
-```powershell
-psql --set=ON_ERROR_STOP=1 --dbname="service=smart-society-migration" --file=".\backend\artifacts\migrations.sql"
-```
-
-Supply the service definition, certificate trust and credentials separately with restricted access; do not put a password in the command. A failed migration requires investigation and recovery, not an automatic retry or a silent reset. The normal application identity should have only the permissions it needs to operate.
+Replace the placeholder with the approved script and execute each script once
+according to the deployment plan. Supply the service definition, certificate
+trust and credentials separately with restricted access; do not put a password
+in the command. A failed update requires investigation and recovery, not an
+automatic retry or a silent reset. The normal application identity should have
+only the permissions it needs to operate.
 
 ## Backup, update and recovery
 
 1. Schedule an operator-approved maintenance window and stop or coordinate all writes, including background integrations. Take a consistent PostgreSQL backup and matching snapshots of the private documents and data-protection key directory. Back up the data-protection certificate, required passwords, signing configuration, TLS certificate and prior application release through the organization's protected recovery process. Record the schema version and matching release; never store the backup inside the public web root.
 2. Verify backup completeness and recoverability according to the operator's policy before making changes. With an independently configured protected PostgreSQL service definition, an operator can create a custom-format database backup using `pg_dump --format=custom --dbname="service=smart-society-backup" --file="<protected-backup-path>"`. Replace the placeholder without exposing credentials. Protect backups at least as strongly as their source resources.
-3. Generate and review the migration artifact, explicitly apply it with an authorized identity, deploy the new release, and perform the host-specific operational review. Re-enable writes only after the operator accepts the result.
+3. Review and apply the one-time release SQL scripts with an authorized identity, verify the resulting schema, deploy the new release, and perform the host-specific operational review. Re-enable writes only after the operator accepts the result.
 4. If the update fails, keep writes stopped and determine whether the prior application is compatible with the current schema. Obtain explicit authorization before restoring: reverting to a backup can discard all writes made after its recovery point.
 5. To restore, use an isolated, pre-provisioned empty database and a protected restore identity. Verify the destination before applying the saved archive, for example `pg_restore --exit-on-error --dbname="service=smart-society-restore" "<protected-backup-path>"`. Do not point this command at a live database or add destructive options without a separately approved procedure.
 6. Restore the matching document snapshot, protected key directory, data-protection certificate and password, signing configuration, and previous release into controlled locations. Reconnect the previous release to the restored resources, restore access permissions and host settings, and review availability and authorized access before reopening writes. If any matching resource is unavailable, stop and investigate rather than silently resetting state.
 
 ## Implementation review
 
-On 2026-12-21, a migration SQL artifact was generated with synthetic offline configuration; it was not applied to a database. Backup, database restoration, document recovery and a full update were not performed because no isolated deployment database and recovery environment were provided. Complete those operational reviews on the intended hosts before production approval.
+On 2026-12-21, a development migration SQL artifact was generated with synthetic offline configuration; it was not applied to a database and is not an approved production update. Backup, database restoration, document recovery and a full update were not performed because no isolated deployment database and recovery environment were provided. Complete those operational reviews on the intended hosts before production approval.

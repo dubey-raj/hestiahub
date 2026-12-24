@@ -191,8 +191,10 @@ they do not leak into `SmartSocietynet48.Api` or the shared assemblies.
 
 ### 5. Preserve database and security compatibility
 
-- Add a schema-version/startup compatibility check before the net48 host enables
-  protected endpoints.
+- Verify schema compatibility operationally before enabling either host; do not
+  query migration history or run a startup schema check in the net48 host.
+- Use EF Core migrations for development only; apply reviewed one-time SQL
+  scripts for production schema changes.
 - Do not run EF Core migrations, seed data, or destructive schema changes from net48.
 - Ensure refresh-session tokens, JWT claims, cookies, Core Identity hashes, financial
   submissions, audit rows, and document metadata remain interoperable in the shared

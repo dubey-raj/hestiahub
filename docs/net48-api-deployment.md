@@ -3,14 +3,16 @@
 ## Purpose
 
 `SmartSocietynet48.Api` is an additive IIS/.NET Framework 4.8 host. The existing
-`SmartSociety.Api` remains the .NET 10 deployment and continues to own EF Core
-migrations.
+`SmartSociety.Api` remains the .NET 10 deployment. EF Core migrations are for
+development; production schema changes are applied using reviewed one-time SQL
+scripts.
 
 ## Prerequisites
 
 - Windows Server with IIS and a dedicated .NET Framework 4.8 application pool.
-- A build machine with the .NET 10 SDK, .NET Framework 4.8 targeting pack, and
-  ASP.NET web build support. Building the full solution requires all current
+- A build machine with Visual Studio and its ASP.NET and web development
+  workload, the .NET 10 SDK, and the .NET Framework 4.8 targeting pack.
+  Building the full solution requires all current
   project toolchains even though the published IIS artifact is net48-compatible.
 - A valid HTTPS certificate and an exact allowed frontend origin.
 - PostgreSQL connectivity using a least-privileged application account.
@@ -18,7 +20,8 @@ migrations.
 - Protected process configuration for issuer, audience, JWT signing key,
   antiforgery key, connection string, document root, allowed origins, and optional
   SMTP credentials.
-- The current EF Core migration version applied before enabling this host.
+- A database schema compatible with the release, prepared using reviewed
+  one-time SQL scripts in production.
 
 ## Safety boundaries
 
@@ -32,22 +35,45 @@ migrations.
 
 ## Build and publish
 
-From the repository root:
+From a Visual Studio Developer PowerShell at the repository root:
 
 ```powershell
-dotnet build .\backend\SmartSociety.sln -c Release
-dotnet publish .\backend\SmartSocietynet48.Api\SmartSocietynet48.Api.csproj `
-  -c Release /p:PublishProfile=Compatibility
+msbuild .\backend\SmartSociety.sln -restore -p:Configuration=Release
+msbuild .\backend\SmartSocietynet48.Api\SmartSocietynet48.Api.csproj `
+  -p:Configuration=Release -p:DeployOnBuild=true -p:PublishProfile=Compatibility
 ```
 
+Use Visual Studio MSBuild for the classic .NET Framework web application;
+`dotnet build` and `dotnet publish` do not supply its web application targets.
 The `Compatibility` profile deletes the previous output and writes an IIS layout
 to `artifacts\SmartSocietynet48.Api`. Binaries are under `bin`; `Web.config` and
 `Global.asax` are at the application root. Do not combine this directory with the
 `SmartSociety.Api` publish.
 
-The verified 2026-12-24 build and publish completed without warnings. This is
-artifact evidence only; it does not demonstrate a configured IIS site or live
+Build and publish results alone do not demonstrate a configured IIS site or live
 PostgreSQL interoperability.
+
+## Run locally in Visual Studio
+
+Open `backend\SmartSociety.sln`, set `SmartSocietynet48.Api` as the startup
+project, and select IIS Express. The project uses `https://localhost:44377/`;
+trust the IIS Express development certificate if prompted. Supply the protected
+configuration below to the Visual Studio process before launching it, including
+an existing document directory outside the project. Restart Visual Studio after
+changing process environment variables. Endpoints are enabled in the committed
+configuration and require a compatible PostgreSQL schema. Set
+`Authentication__EnableEndpoints=false` until the host is ready.
+
+Swagger is enabled in the committed configuration. Open
+`https://localhost:44377/swagger` after configuring the host and enabling
+endpoints. Set `Swagger__Enabled=false` to disable it; Swagger is also
+unavailable when endpoints are disabled. Swagger exposes API metadata without
+authentication, so restrict access at the server or network in production.
+The Web API 2 Swagger UI expects `Bearer <access-token>` in its authorization field.
+Its assets and API requests are restricted to the same origin; the external
+Swagger validator is disabled.
+For login, refresh, and logout, first call `GET /api/v1/auth/antiforgery` in
+the same browser session and supply its request token as `X-CSRF-TOKEN`.
 
 ## Protected configuration
 
@@ -61,15 +87,18 @@ of `:` and take precedence where supported.
 | `Authentication__Issuer`, `Authentication__Audience` | Exact JWT issuer and audience used by the existing host. Do not add wildcard values. |
 | `Authentication__SigningKey` | Process-environment secret with at least 32 UTF-8 bytes. It must be the same logical key used for interoperable JWTs. |
 | `Authentication__AntiforgeryKey` | Process-environment secret with at least 32 UTF-8 bytes. Keep this host-specific, separate from JWT signing and ASP.NET Core data-protection material. Preserve it during recycles to avoid invalidating valid in-flight tokens; rotating it requires a coordinated restart. |
-| `Authentication__EnableEndpoints` | `false` fails closed with a 503. Set `true` only after HTTPS, configuration, schema, database, document and security review. |
+| `Authentication__EnableEndpoints` | The committed default is `true`. Override to `false` until HTTPS, configuration, schema, database, document and security review are complete. |
+| `Swagger__Enabled` | The committed default is `true`, including production. Override to `false` to disable Swagger, or restrict access at the server or network. |
 | `Cors__AllowedOrigins` | Semicolon-separated exact HTTPS origins. No credentials, query, fragment, path, wildcard, or trailing slash are accepted. |
 | `Documents__RootDirectory` | Absolute, existing directory outside the IIS content root. Grant the application-pool identity only required read/write access; do not expose it through a static-file mapping or grant execute rights for uploads. |
 | `Payments__RecipientVpa` | The permitted recipient UPI VPA supplied through protected operational configuration when UPI requests are enabled. |
 | `Smtp__Host`, `Smtp__Port`, `Smtp__EnableSsl`, `Smtp__UserName`, `Smtp__FromAddress` | Optional SMTP delivery settings. Require TLS when configured. |
 | `Smtp__Password` | Optional process-environment secret. Never place it in `Web.config`, app content, command arguments, logs, or deployment transcripts. |
 
-The committed `Web.config` contains placeholders and safe defaults only. Do not
-replace them with production secrets in a source-controlled or published file.
+The committed `Web.config` uses the existing API's development issuer and
+audience. Override both for production with the deployed API's exact values.
+Signing and antiforgery keys must still come from the protected process
+environment; do not put secrets in a source-controlled or published file.
 IIS process environment, machine/user environment, and server configuration are
 privileged surfaces: restrict who can read them and protect backups and
 deployment logs.
@@ -105,14 +134,15 @@ production issue.
 
 ## Deployment and rollback
 
-1. Apply the reviewed EF migration from `SmartSociety.Infrastructure` with the
-   separately authorized schema identity. Never invoke the migration tool through
-   the net48 deployment.
+1. Apply the reviewed one-time SQL scripts for the release with the separately
+   authorized schema identity, and verify that the resulting schema is compatible
+   with both hosts.
 2. Publish and copy the net48 artifact to an inactive IIS site or versioned
-   directory. Verify the schema compatibility check and protected configuration
-   before enabling the site.
+   directory. Verify the schema and protected configuration before enabling the
+   site. The net48 host does not check migration history or validate the schema
+   at startup; database errors surface when an affected operation runs.
 3. Create the HTTPS binding and dedicated application pool, and map the site to
-   the published root. Enable `Authentication:EnableEndpoints` only after review.
+   the published root. Keep `Authentication:EnableEndpoints` disabled until review.
 4. Run the applicable sequence in
    [quickstart.md](../specs/007-net48-api-compatibility/quickstart.md).
 5. To roll back, disable or remove this IIS site and its host-specific

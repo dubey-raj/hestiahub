@@ -25,6 +25,8 @@ namespace SmartSocietynet48.Api
                 return;
             }
             config.MapHttpAttributeRoutes();
+            if (SwaggerConfig.IsEnabled(settings))
+                SwaggerConfig.Register(config);
             config.MessageHandlers.Add(new RequestScopeHandler(settings));
             config.MessageHandlers.Add(new HttpsHandler());
             config.MessageHandlers.Add(new CorsHandler(settings));

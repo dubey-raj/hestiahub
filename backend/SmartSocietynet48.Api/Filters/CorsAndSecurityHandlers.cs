@@ -12,6 +12,7 @@ using Newtonsoft.Json;
 using SmartSocietynet48.Api.Configuration;
 using SmartSocietynet48.Api.Infrastructure;
 using SmartSocietynet48.Api.Serialization;
+using Swashbuckle.Application;
 
 namespace SmartSocietynet48.Api.Filters
 {
@@ -218,8 +219,16 @@ namespace SmartSocietynet48.Api.Filters
                 await services.Database.FlushAuditAsync(cancellationToken);
             response.Headers.TryAddWithoutValidation("Cache-Control", "no-store");
             response.Headers.TryAddWithoutValidation("X-Content-Type-Options", "nosniff");
+            var swaggerUi = request.GetRouteData()?.Route?.Handler is SwaggerUiHandler &&
+                string.Equals(response.Content?.Headers.ContentType?.MediaType,
+                    "text/html", StringComparison.OrdinalIgnoreCase);
             response.Headers.TryAddWithoutValidation(
-                "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+                "Content-Security-Policy", swaggerUi
+                    ? "default-src 'none'; script-src 'self' 'unsafe-inline'; " +
+                      "style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+                      "font-src 'self' data:; connect-src 'self'; " +
+                      "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+                    : "default-src 'none'; frame-ancestors 'none'");
             return response;
         }
     }

@@ -25,10 +25,12 @@ namespace SmartSocietynet48.Api.Configuration
         public string ContentRoot { get; private set; }
         public string UpiRecipientVpa { get; private set; }
         public bool EnableEndpoints { get; private set; }
+        public bool? EnableSwagger { get; private set; }
         public SmtpSettings Smtp { get; private set; }
 
         public static CompatibilitySettings Load(string contentRoot)
         {
+            var swaggerEnabled = App("Swagger:Enabled");
             var settings = new CompatibilitySettings
             {
                 ContentRoot = contentRoot,
@@ -42,6 +44,9 @@ namespace SmartSocietynet48.Api.Configuration
                 EnableEndpoints = ParseBool(
                     App("Authentication:EnableEndpoints"), false,
                     "Authentication:EnableEndpoints"),
+                EnableSwagger = string.IsNullOrWhiteSpace(swaggerEnabled)
+                    ? (bool?)null
+                    : ParseBool(swaggerEnabled, false, "Swagger:Enabled"),
                 AllowedOrigins = (App("Cors:AllowedOrigins") ?? string.Empty)
                     .Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries),
                 Smtp = new SmtpSettings

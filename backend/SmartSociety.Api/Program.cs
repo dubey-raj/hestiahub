@@ -79,6 +79,8 @@ var signingKey = builder.Configuration["Authentication:SigningKey"];
 var allowedOrigins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>() ?? [];
 var enableEndpoints = builder.Configuration.GetValue<bool>("Authentication:EnableEndpoints");
 var enableUnverifiedEndpoints = builder.Configuration.GetValue<bool>("Authentication:EnableUnverifiedEndpoints");
+var enableSwagger = builder.Configuration.GetValue<bool?>("Swagger:Enabled") ??
+    builder.Environment.IsDevelopment();
 if (enableUnverifiedEndpoints && !builder.Environment.IsDevelopment())
 {
     throw new InvalidOperationException("The unverified authentication option is limited to development.");
@@ -274,7 +276,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     };
 });
 builder.Services.AddAuthorization();
-if (builder.Environment.IsDevelopment())
+if (enableSwagger)
 {
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen(options =>
@@ -371,7 +373,7 @@ app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api", StringCo
         branch.UseDefaultFiles();
         branch.UseStaticFiles();
     });
-if (app.Environment.IsDevelopment())
+if (enableSwagger)
 {
     app.UseSwagger();
     app.UseSwaggerUI();

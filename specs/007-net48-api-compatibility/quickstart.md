@@ -11,20 +11,21 @@ test cases or replace the separately approved automated-test planning phase.
 - PostgreSQL with a restored Smart Society schema and synthetic verification data.
 - Separate secure configuration for each host.
 - HTTPS certificate, allowed origins, signing key, document root, and service account.
-- Existing EF Core migrations applied by the .NET 10 tooling before either host starts.
+- A compatible schema prepared with reviewed one-time SQL scripts in production;
+  EF Core migrations may be used for development databases.
 - Approved constitutional exception recorded before implementing or enabling the
   net48 production path.
 
 ## 1. Build shared assets and both hosts
 
-From the repository root:
+From a Visual Studio Developer PowerShell at the repository root:
 
 ```powershell
-dotnet build .\backend\SmartSociety.sln -c Release
+msbuild .\backend\SmartSociety.sln -restore -p:Configuration=Release
 dotnet publish .\backend\SmartSociety.Api\SmartSociety.Api.csproj `
   -c Release -o .\artifacts\net10-api
-dotnet publish .\backend\SmartSocietynet48.Api\SmartSocietynet48.Api.csproj `
-  -c Release /p:PublishProfile=Compatibility
+msbuild .\backend\SmartSocietynet48.Api\SmartSocietynet48.Api.csproj `
+  -p:Configuration=Release -p:DeployOnBuild=true -p:PublishProfile=Compatibility
 ```
 
 Expected:
@@ -37,9 +38,8 @@ Expected:
 
 ### Static preservation evidence
 
-The 2026-12-24 verification completed the commands above with zero build errors
-or warnings and two successful project-level publishes. Static review also
-confirmed:
+An earlier verification completed the then-current build and publish commands.
+Static review also confirmed:
 
 - `SmartSociety.Api` remains `net10.0` and its project has no net48 project or
   assembly reference;
@@ -48,9 +48,8 @@ confirmed:
   compatibility surface;
 - existing EF ports are registered through Application contracts without a new
   migration owner;
-- all migration files remain only in
-  `SmartSociety.Infrastructure/Persistence/Migrations`; the net48 startup path
-  performs a read-only compatibility check;
+- all EF Core migration files remain only in
+  `SmartSociety.Infrastructure/Persistence/Migrations`;
 - the .NET 10 publish contains no `SmartSocietynet48.*` assembly;
 - a publish repeated while both net48 source directories were temporarily absent
   produced the same 38-file path and SHA-256 set as the normal .NET 10 publish;
@@ -65,7 +64,7 @@ from the successful build/publish evidence.
 
 ## 2. Verify the current schema
 
-From `backend`:
+For development databases, from `backend`:
 
 ```powershell
 dotnet ef database update `
@@ -73,11 +72,14 @@ dotnet ef database update `
   --startup-project .\SmartSociety.Api\SmartSociety.Api.csproj
 ```
 
+For production, an authorized operator applies and verifies the reviewed
+one-time SQL scripts for the release. Neither host applies production schema
+updates at startup, and the net48 host does not query EF migration history.
+
 Expected:
 
-- The existing migration history is current.
+- The database schema is compatible with the release.
 - The net48 host is not used to apply migrations.
-- The net48 startup compatibility check sees the required schema version.
 
 ## 3. Start both hosts with equivalent configuration
 
@@ -94,7 +96,8 @@ application to IIS with a separate application pool and HTTPS binding. Supply:
 Expected:
 
 - Both hosts start independently.
-- A blocked schema mismatch prevents protected endpoints from enabling.
+- Schema compatibility is verified by the operator before enabling endpoints;
+  the net48 host does not perform a startup schema check.
 - No secrets appear in startup logs or client responses.
 
 ## 4. Validate authentication parity
