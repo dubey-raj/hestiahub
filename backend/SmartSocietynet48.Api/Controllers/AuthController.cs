@@ -118,33 +118,33 @@ namespace SmartSocietynet48.Api.Controllers
         public async Task<HttpResponseMessage> Refresh(
             CancellationToken cancellationToken)
         {
-            var antiforgery = new AntiforgeryService(
-                Services.Settings.AntiforgeryKey);
-            if (!antiforgery.Validate(
-                    new HttpRequestWrapper(HttpContext.Current.Request)))
-            {
-                RequestAudit.Stage(
-                    Request, "Refresh", "Session", AuditOutcome.Denied);
-                return Invalid("Invalid antiforgery token.");
-            }
-            var rawToken = HttpContext.Current.Request.Cookies[RefreshCookie]?.Value;
-            if (string.IsNullOrWhiteSpace(rawToken))
-                return UnauthorizedSession("Refresh");
-            var now = DateTimeOffset.UtcNow;
-            var existing = await Services.Sessions.FindByTokenHashAsync(
-                HashToken(rawToken), now, cancellationToken);
-            if (existing == null)
-                return UnauthorizedSession("Refresh");
-            var account = await Services.Identity.FindByIdAsync(
-                existing.UserId, cancellationToken);
-            if (account == null || account.IsLockedOut)
-                return UnauthorizedSession("Refresh");
-            var replacement = CreateRefreshToken();
-            var replacementExpiry = now.Add(RefreshLifetime);
-            RefreshSessionRecord rotated;
-            await Services.Database.BeginAsync(cancellationToken);
             try
             {
+                var antiforgery = new AntiforgeryService(
+                Services.Settings.AntiforgeryKey);
+                if (!antiforgery.Validate(
+                        new HttpRequestWrapper(HttpContext.Current.Request)))
+                {
+                    RequestAudit.Stage(
+                        Request, "Refresh", "Session", AuditOutcome.Denied);
+                    return Invalid("Invalid antiforgery token.");
+                }
+                var rawToken = HttpContext.Current.Request.Cookies[RefreshCookie]?.Value;
+                if (string.IsNullOrWhiteSpace(rawToken))
+                    return UnauthorizedSession("Refresh");
+                var now = DateTimeOffset.UtcNow;
+                var existing = await Services.Sessions.FindByTokenHashAsync(
+                    HashToken(rawToken), now, cancellationToken);
+                if (existing == null)
+                    return UnauthorizedSession("Refresh");
+                var account = await Services.Identity.FindByIdAsync(
+                    existing.UserId, cancellationToken);
+                if (account == null || account.IsLockedOut)
+                    return UnauthorizedSession("Refresh");
+                var replacement = CreateRefreshToken();
+                var replacementExpiry = now.Add(RefreshLifetime);
+                RefreshSessionRecord rotated;
+                await Services.Database.BeginAsync(cancellationToken);
                 rotated = await Services.Sessions.RotateAsync(
                     new RefreshSessionRotation(
                         existing.Id, HashToken(rawToken), HashToken(replacement),
@@ -155,20 +155,20 @@ namespace SmartSocietynet48.Api.Controllers
                     rotated == null ? AuditOutcome.Denied : AuditOutcome.Succeeded,
                     null, existing.Id);
                 await Services.Database.CommitAsync(cancellationToken);
+                if (rotated == null)
+                    return new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                    {
+                        RequestMessage = Request
+                    };
+                SetRefreshCookie(replacement, replacementExpiry);
+                return await AccessResponseAsync(
+                    existing.UserId, existing.Id, now, cancellationToken);
             }
             catch
             {
                 await Services.Database.RollbackAsync(CancellationToken.None);
                 throw;
             }
-            if (rotated == null)
-                return new HttpResponseMessage(HttpStatusCode.Unauthorized)
-                {
-                    RequestMessage = Request
-                };
-            SetRefreshCookie(replacement, replacementExpiry);
-            return await AccessResponseAsync(
-                existing.UserId, existing.Id, now, cancellationToken);
         }
 
         [HttpPost]

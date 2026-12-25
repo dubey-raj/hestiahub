@@ -6,7 +6,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const path = env.SMART_SOCIETY_DEV_PFX
   const password = env.SMART_SOCIETY_DEV_PFX_PASSWORD
-  const apiTarget = env.SMART_SOCIETY_API_TARGET || 'https://localhost:5197'
+  const apiTarget = env.SMART_SOCIETY_API_TARGET || 'https://localhost:44377'
   const proxyOrigin = env.SMART_SOCIETY_PROXY_ORIGIN || 'https://localhost:5173'
   const apiUrl = new URL(apiTarget)
   const proxyUrl = new URL(proxyOrigin)
@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => {
     throw new Error('Both SMART_SOCIETY_DEV_PFX and SMART_SOCIETY_DEV_PFX_PASSWORD are required for HTTPS.')
   }
   return {
+    base: '/',
     plugins: [react()],
     server: {
       ...(path && password ? { https: { pfx: readFileSync(path), passphrase: password } } : {}),

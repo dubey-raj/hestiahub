@@ -14,21 +14,6 @@
         "AllowedOrigins__0": "https://localhost:5173",
         "Documents__RootDirectory": "<SET_ABSOLUTE_PRIVATE_DIRECTORY_OUTSIDE_APPLICATION>"
       }
-    },
-    "SmartSociety Provision First Administrator": {
-      "commandName": "Project",
-      "commandLineArgs": "--provision-first-platform-admin",
-      "launchBrowser": false,
-      "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development",
-        "ConnectionStrings__Society": "Server=localhost;Database=smart_society_local;User ID=smart_society_app;Password=<SET_PASSWORD>;Encrypt=True;TrustServerCertificate=False",
-        "Authentication__Issuer": "SmartSocietyDevelopment",
-        "Authentication__Audience": "SmartSocietyDevelopment",
-        "Authentication__SigningKey": "<SET_SIGNING_KEY>",
-        "Authentication__EnableUnverifiedEndpoints": "true",
-        "AllowedOrigins__0": "https://localhost:5173",
-        "Documents__RootDirectory": "<SET_ABSOLUTE_PRIVATE_DIRECTORY_OUTSIDE_APPLICATION>"
-      }
     }
   }
 }

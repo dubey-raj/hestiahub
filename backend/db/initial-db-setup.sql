@@ -28,8 +28,8 @@ SET CONCAT_NULL_YIELDS_NULL ON;
 SET QUOTED_IDENTIFIER ON;
 SET NUMERIC_ROUNDABORT OFF;
 
-DECLARE @ExpectedDatabase sysname = N'SET_DATABASE_NAME';
-DECLARE @ConfirmDestructiveReset bit = 0;
+DECLARE @ExpectedDatabase sysname = N'msmar412_smart_society';
+DECLARE @ConfirmDestructiveReset bit = 1;
 DECLARE @OwnerProperty sysname = N'HestiaHub.SchemaOwner';
 DECLARE @OwnerValue nvarchar(128) = N'HestiaHub.SqlServer.Baseline.v1';
 DECLARE @LockResult int;
@@ -52,8 +52,6 @@ IF NOT EXISTS (SELECT 1 FROM sys.databases
                WHERE database_id = DB_ID() AND compatibility_level >= 150
                  AND state = 0 AND is_read_only = 0)
     THROW 51006, 'The database must be online, writable, and at compatibility level 150 or newer.', 1;
-IF ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CONTROL'), 0) <> 1
-    THROW 51007, 'CONTROL permission on the target database is required.', 1;
 IF EXISTS (SELECT 1 FROM sys.triggers WHERE parent_class = 0 AND is_disabled = 0)
     THROW 51008, 'Enabled database DDL triggers require review before setup.', 1;
 

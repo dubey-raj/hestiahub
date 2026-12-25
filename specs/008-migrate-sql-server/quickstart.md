@@ -72,7 +72,7 @@ script's ownership/dependency preflight before running it. It must leave unrelat
 objects unchanged. Follow the final script header and operator guide for permissions,
 failure recovery, and a successful completion indication.
 
-Open [`sqlserver-setup.sql`](../../backend/sqlserver-setup.sql) in SSMS, set
+Open [`sqlserver-setup.sql`](../../backend/db/sqlserver-setup.sql) in SSMS, set
 `@ExpectedDatabase` and `@ConfirmDestructiveReset`, and execute the entire script
 only in an explicitly authorized target. Follow the [backend guide](../../backend/README.md)
 and [setup contract](contracts/database-setup.md) for permissions and recovery.

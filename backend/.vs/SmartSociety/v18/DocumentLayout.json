@@ -3,8 +3,32 @@
   "WorkspaceRootPath": "C:\\Raj\\RnD\\hestiahub\\backend\\",
   "Documents": [
     {
-      "AbsoluteMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsocietynet48.api\\web.config||{FA3CD31E-987B-443A-9B81-186104E8DAC1}",
+      "AbsoluteMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsocietynet48.api\\configuration\\compatibilitysettings.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|solutionrelative:smartsocietynet48.api\\configuration\\compatibilitysettings.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsocietynet48.api\\controllers\\compatibilitycontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|solutionrelative:smartsocietynet48.api\\controllers\\compatibilitycontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsocietynet48.api\\controllers\\authcontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|solutionrelative:smartsocietynet48.api\\controllers\\authcontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|C:\\Raj\\RnD\\hestiahub\\backend\\smartsocietynet48.api\\web.config||{FA3CD31E-987B-443A-9B81-186104E8DAC1}",
       "RelativeMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|solutionrelative:smartsocietynet48.api\\web.config||{FA3CD31E-987B-443A-9B81-186104E8DAC1}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsocietynet48.api\\filters\\safeexceptionfilter.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|solutionrelative:smartsocietynet48.api\\filters\\safeexceptionfilter.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsocietynet48.api\\global.asax.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{663417A0-937D-464F-B699-329ECB122481}|SmartSocietynet48.Api\\SmartSocietynet48.Api.csproj|solutionrelative:smartsocietynet48.api\\global.asax.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsociety.api\\societies\\societyprofileendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\societies\\societyprofileendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
       "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsociety.api\\properties\\launchsettings.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}",
@@ -37,10 +61,6 @@
     {
       "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsociety.api\\payments\\paymentendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\payments\\paymentendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
-    },
-    {
-      "AbsoluteMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|c:\\raj\\rnd\\hestiahub\\backend\\smartsociety.api\\societies\\societyprofileendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
-      "RelativeMoniker": "D:0:0:{69ED4512-DF00-4CD1-A917-00AA502820AA}|SmartSociety.Api\\SmartSociety.Api.csproj|solutionrelative:smartsociety.api\\societies\\societyprofileendpoints.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     }
   ],
   "DocumentGroupContainers": [
@@ -50,21 +70,105 @@
       "DocumentGroups": [
         {
           "DockedWidth": 200,
-          "SelectedChildIndex": 1,
+          "SelectedChildIndex": 0,
           "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "CompatibilitySettings.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Configuration\\CompatibilitySettings.cs",
+              "RelativeDocumentMoniker": "SmartSocietynet48.Api\\Configuration\\CompatibilitySettings.cs",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Configuration\\CompatibilitySettings.cs",
+              "RelativeToolTip": "SmartSocietynet48.Api\\Configuration\\CompatibilitySettings.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-24T20:16:05.995Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "CompatibilityController.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Controllers\\CompatibilityController.cs",
+              "RelativeDocumentMoniker": "SmartSocietynet48.Api\\Controllers\\CompatibilityController.cs",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Controllers\\CompatibilityController.cs",
+              "RelativeToolTip": "SmartSocietynet48.Api\\Controllers\\CompatibilityController.cs",
+              "ViewState": "AgIAAGAAAAAAAAAAAAAAAHIAAABMAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-24T20:15:28.25Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 2,
+              "Title": "AuthController.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Controllers\\AuthController.cs",
+              "RelativeDocumentMoniker": "SmartSocietynet48.Api\\Controllers\\AuthController.cs",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Controllers\\AuthController.cs",
+              "RelativeToolTip": "SmartSocietynet48.Api\\Controllers\\AuthController.cs",
+              "ViewState": "AgIAABwAAAAAAAAAAAD4v3cAAAAIAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-24T19:57:56.866Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 5,
+              "Title": "Global.asax.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Global.asax.cs",
+              "RelativeDocumentMoniker": "SmartSocietynet48.Api\\Global.asax.cs",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Global.asax.cs",
+              "RelativeToolTip": "SmartSocietynet48.Api\\Global.asax.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAUAAAAcAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-24T19:55:15.369Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 4,
+              "Title": "SafeExceptionFilter.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Filters\\SafeExceptionFilter.cs",
+              "RelativeDocumentMoniker": "SmartSocietynet48.Api\\Filters\\SafeExceptionFilter.cs",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Filters\\SafeExceptionFilter.cs",
+              "RelativeToolTip": "SmartSocietynet48.Api\\Filters\\SafeExceptionFilter.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAsAAAAcAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-24T19:54:59.137Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
             {
               "$type": "Bookmark",
               "Name": "ST:0:0:{e1b7d1f8-9b3c-49b1-8f4f-bfc63a88835d}"
             },
             {
               "$type": "Document",
-              "DocumentIndex": 0,
+              "DocumentIndex": 6,
+              "Title": "SocietyProfileEndpoints.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
+              "RelativeToolTip": "SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAABAAAAAEAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-07T16:01:46.236Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
               "Title": "Web.config",
               "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Web.config",
               "RelativeDocumentMoniker": "SmartSocietynet48.Api\\Web.config",
               "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSocietynet48.Api\\Web.config",
               "RelativeToolTip": "SmartSocietynet48.Api\\Web.config",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAsAAABRAAAAAAAAAA==",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAQAAADMAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000601|",
               "WhenOpened": "2026-12-23T23:41:51.174Z",
               "EditorCaption": "",
@@ -72,7 +176,63 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 4,
+              "DocumentIndex": 13,
+              "Title": "SocietyEndpoints.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
+              "RelativeToolTip": "SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
+              "ViewState": "AgIAAEgAAAAAAAAAAAAowF4AAAA5AAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-07T16:00:56.657Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 11,
+              "Title": "AuthEndpoints.cs",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Auth\\AuthEndpoints.cs",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Auth\\AuthEndpoints.cs",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Auth\\AuthEndpoints.cs",
+              "RelativeToolTip": "SmartSociety.Api\\Auth\\AuthEndpoints.cs",
+              "ViewState": "AgIAAHMAAAAAAAAAAAAowIIAAAAqAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-07T15:31:33.605Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 7,
+              "Title": "launchSettings.json",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Properties\\launchSettings.json",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\Properties\\launchSettings.json",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Properties\\launchSettings.json",
+              "RelativeToolTip": "SmartSociety.Api\\Properties\\launchSettings.json",
+              "ViewState": "AgIAAAUAAAAAAAAAAAAQwBAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
+              "WhenOpened": "2026-12-06T18:01:16.868Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 8,
+              "Title": "appsettings.json",
+              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\appsettings.json",
+              "RelativeDocumentMoniker": "SmartSociety.Api\\appsettings.json",
+              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\appsettings.json",
+              "RelativeToolTip": "SmartSociety.Api\\appsettings.json",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAABEAAAAnAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
+              "WhenOpened": "2026-12-06T14:44:36.524Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%2"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 10,
               "Title": "SmartSociety.Api.csproj",
               "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\SmartSociety.Api.csproj",
               "RelativeDocumentMoniker": "SmartSociety.Api\\SmartSociety.Api.csproj",
@@ -87,76 +247,6 @@
             {
               "$type": "Document",
               "DocumentIndex": 9,
-              "Title": "SocietyProfileEndpoints.cs",
-              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
-              "RelativeDocumentMoniker": "SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
-              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
-              "RelativeToolTip": "SmartSociety.Api\\Societies\\SocietyProfileEndpoints.cs",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAABAAAAAEAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-12-07T16:01:46.236Z",
-              "EditorCaption": "",
-              "OwnerCaption": "%2"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 7,
-              "Title": "SocietyEndpoints.cs",
-              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
-              "RelativeDocumentMoniker": "SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
-              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
-              "RelativeToolTip": "SmartSociety.Api\\Societies\\SocietyEndpoints.cs",
-              "ViewState": "AgIAAEgAAAAAAAAAAAAowF4AAAA5AAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-12-07T16:00:56.657Z",
-              "EditorCaption": "",
-              "OwnerCaption": "%2"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 5,
-              "Title": "AuthEndpoints.cs",
-              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Auth\\AuthEndpoints.cs",
-              "RelativeDocumentMoniker": "SmartSociety.Api\\Auth\\AuthEndpoints.cs",
-              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Auth\\AuthEndpoints.cs",
-              "RelativeToolTip": "SmartSociety.Api\\Auth\\AuthEndpoints.cs",
-              "ViewState": "AgIAAHMAAAAAAAAAAAAowIIAAAAqAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-12-07T15:31:33.605Z",
-              "EditorCaption": "",
-              "OwnerCaption": "%2"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 1,
-              "Title": "launchSettings.json",
-              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Properties\\launchSettings.json",
-              "RelativeDocumentMoniker": "SmartSociety.Api\\Properties\\launchSettings.json",
-              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Properties\\launchSettings.json",
-              "RelativeToolTip": "SmartSociety.Api\\Properties\\launchSettings.json",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAAA4AAAAlAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
-              "WhenOpened": "2026-12-06T18:01:16.868Z",
-              "EditorCaption": "",
-              "OwnerCaption": "%2"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 2,
-              "Title": "appsettings.json",
-              "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\appsettings.json",
-              "RelativeDocumentMoniker": "SmartSociety.Api\\appsettings.json",
-              "ToolTip": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\appsettings.json",
-              "RelativeToolTip": "SmartSociety.Api\\appsettings.json",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAABEAAAAnAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001642|",
-              "WhenOpened": "2026-12-06T14:44:36.524Z",
-              "EditorCaption": "",
-              "OwnerCaption": "%2"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 3,
               "Title": "Program.cs",
               "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Program.cs",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Program.cs",
@@ -170,7 +260,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 6,
+              "DocumentIndex": 12,
               "Title": "InvoiceEndpoints.cs",
               "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Billing\\InvoiceEndpoints.cs",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Billing\\InvoiceEndpoints.cs",
@@ -184,7 +274,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 8,
+              "DocumentIndex": 14,
               "Title": "PaymentEndpoints.cs",
               "DocumentMoniker": "C:\\Raj\\RnD\\hestiahub\\backend\\SmartSociety.Api\\Payments\\PaymentEndpoints.cs",
               "RelativeDocumentMoniker": "SmartSociety.Api\\Payments\\PaymentEndpoints.cs",

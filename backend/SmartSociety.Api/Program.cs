@@ -44,14 +44,7 @@ using SmartSociety.Infrastructure.Reports;
 using SmartSociety.Api.Reports;
 using SmartSociety.Api.Serialization;
 
-const string provisionArgument = "--provision-first-platform-admin";
-var provisionFirstAdmin = args.Contains(provisionArgument, StringComparer.Ordinal);
-if (provisionFirstAdmin && args.Length != 1)
-{
-    throw new InvalidOperationException("The initial provisioning command cannot be combined with other arguments.");
-}
-
-var builder = WebApplication.CreateBuilder(provisionFirstAdmin ? [] : args);
+var builder = WebApplication.CreateBuilder(args);
 builder.Configuration["Application:ContentRoot"] = builder.Environment.ContentRootPath;
 builder.Logging.ClearProviders();
 builder.Logging.AddProvider(new PrivacySafeLoggerProvider(builder.Environment.IsDevelopment()));
@@ -161,10 +154,7 @@ if (enableEndpoints && !builder.Environment.IsDevelopment())
         .PersistKeysToFileSystem(new DirectoryInfo(keyDirectory))
         .ProtectKeysWithCertificate(certificate);
 
-    if (!provisionFirstAdmin)
-    {
-        DocumentStore.ValidateConfiguration(builder.Configuration);
-    }
+    DocumentStore.ValidateConfiguration(builder.Configuration);
 }
 
 builder.Services.AddIdentityCore<IdentityUser>(options =>
@@ -343,12 +333,6 @@ builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 
 var app = builder.Build();
-
-if (provisionFirstAdmin)
-{
-    await InitialPlatformAdminProvisioner.RunAsync(app.Services);
-    return;
-}
 
 app.UseMiddleware<ApiErrors>();
 app.Use(async (context, next) =>

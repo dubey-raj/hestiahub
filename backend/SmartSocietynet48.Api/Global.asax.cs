@@ -3,6 +3,7 @@ using System.IO;
 using System.Web;
 using System.Web.Http;
 using SmartSocietynet48.Api.Configuration;
+using SmartSocietynet48.Api.Logging;
 
 namespace SmartSocietynet48.Api
 {
@@ -12,8 +13,25 @@ namespace SmartSocietynet48.Api
 
         protected void Application_Start()
         {
-            Settings = CompatibilitySettings.Load(Server.MapPath("~"));
-            GlobalConfiguration.Configure(WebApiConfig.Register);
+            try
+            {
+                Settings = CompatibilitySettings.Load(Server.MapPath("~"));
+                GlobalConfiguration.Configure(WebApiConfig.Register);
+            }
+            catch (Exception exception)
+            {
+                ServerExceptionLog.WriteApplication(
+                    exception, null, "ApplicationStart");
+                throw;
+            }
+        }
+
+        protected void Application_Error(object sender, EventArgs eventArgs)
+        {
+            var exception = Server.GetLastError();
+            if (exception != null)
+                ServerExceptionLog.WriteApplication(
+                    exception, null, "HttpApplicationError");
         }
 
         protected void Application_BeginRequest(object sender, EventArgs eventArgs)

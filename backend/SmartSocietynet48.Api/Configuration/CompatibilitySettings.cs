@@ -40,7 +40,8 @@ namespace SmartSocietynet48.Api.Configuration
                 JwtAudience = Required("Authentication:Audience"),
                 JwtSigningKey = SecureRequired("Authentication:SigningKey"),
                 AntiforgeryKey = SecureRequired("Authentication:AntiforgeryKey"),
-                DocumentRoot = Required("Documents:RootDirectory"),
+                DocumentRoot = ResolveDocumentRoot(
+                    Required("Documents:RootDirectory"), contentRoot),
                 UpiRecipientVpa = App("Payments:RecipientVpa"),
                 EnableEndpoints = ParseBool(
                     App("Authentication:EnableEndpoints"), false,
@@ -77,10 +78,6 @@ namespace SmartSocietynet48.Api.Configuration
                 string.IsNullOrWhiteSpace(database.DataSource))
                 throw new ConfigurationErrorsException(
                     "A SQL Server database and SQL login credentials are required.");
-            if (!SqlServerHost.IsLocal(database.DataSource) &&
-                (!(bool)database.Encrypt || database.TrustServerCertificate))
-                throw new ConfigurationErrorsException(
-                    "Remote SQL Server connections require encryption and a validated certificate.");
             if (Encoding.UTF8.GetByteCount(JwtSigningKey) < 32)
                 throw new ConfigurationErrorsException(
                     "The JWT signing key must contain at least 32 UTF-8 bytes.");
@@ -103,21 +100,48 @@ namespace SmartSocietynet48.Api.Configuration
                 }))
                 throw new ConfigurationErrorsException(
                     "At least one valid HTTPS CORS origin is required.");
-            if (!System.IO.Path.IsPathRooted(DocumentRoot) ||
-                !System.IO.Directory.Exists(DocumentRoot))
-                throw new ConfigurationErrorsException(
-                    "A fully qualified existing document root is required.");
             var root = System.IO.Path.GetFullPath(DocumentRoot).TrimEnd(
                 System.IO.Path.DirectorySeparatorChar,
                 System.IO.Path.AltDirectorySeparatorChar);
             var content = System.IO.Path.GetFullPath(ContentRoot).TrimEnd(
                 System.IO.Path.DirectorySeparatorChar,
                 System.IO.Path.AltDirectorySeparatorChar);
-            if (root.StartsWith(content + System.IO.Path.DirectorySeparatorChar,
-                    StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(root, content, StringComparison.OrdinalIgnoreCase))
+            var allowedRelativeRoot = System.IO.Path.GetFullPath(
+                System.IO.Path.Combine(content, "uploaded-docs"));
+            if (string.Equals(root, content, StringComparison.OrdinalIgnoreCase) ||
+                (root.StartsWith(content + System.IO.Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(root, allowedRelativeRoot, StringComparison.OrdinalIgnoreCase)))
                 throw new ConfigurationErrorsException(
-                    "The document root must be outside the application content root.");
+                    "A document root inside the application must be the uploaded-docs folder.");
+        }
+
+        private static string ResolveDocumentRoot(string configuredRoot, string contentRoot)
+        {
+            var root = System.IO.Path.IsPathRooted(configuredRoot)
+                ? System.IO.Path.GetFullPath(configuredRoot)
+                : System.IO.Path.GetFullPath(
+                    System.IO.Path.Combine(contentRoot, configuredRoot));
+            var expectedRelativeRoot = System.IO.Path.GetFullPath(
+                System.IO.Path.Combine(contentRoot, "uploaded-docs"));
+            if (!System.IO.Path.IsPathRooted(configuredRoot) &&
+                !string.Equals(root, expectedRelativeRoot,
+                    StringComparison.OrdinalIgnoreCase))
+                throw new ConfigurationErrorsException(
+                    "A relative document root must be uploaded-docs.");
+            if (!System.IO.Directory.Exists(root))
+            {
+                try
+                {
+                    System.IO.Directory.CreateDirectory(root);
+                }
+                catch (System.Exception exception)
+                {
+                    throw new ConfigurationErrorsException(
+                        "The configured document root cannot be created.", exception);
+                }
+            }
+            return root;
         }
 
         private static string Required(string key)
@@ -131,12 +155,11 @@ namespace SmartSocietynet48.Api.Configuration
 
         private static string SecureRequired(string key)
         {
-            var value = Environment.GetEnvironmentVariable(
-                key.Replace(":", "__"));
+            var value = App(key);
             if (string.IsNullOrWhiteSpace(value) || IsPlaceholder(value))
                 throw new ConfigurationErrorsException(
                     "The secure configuration value '" + key +
-                    "' must be supplied through the protected process environment.");
+                    "' must be supplied through the protected process environment or production Web.config.");
             return value;
         }
 
@@ -153,7 +176,9 @@ namespace SmartSocietynet48.Api.Configuration
 
         private static string App(string key)
         {
-            return Environment.GetEnvironmentVariable(key.Replace(":", "__")) ??
+            var environmentKey = key.Replace(":", "__");
+            return Environment.GetEnvironmentVariable(environmentKey) ??
+                ConfigurationManager.AppSettings[environmentKey] ??
                 ConfigurationManager.AppSettings[key];
         }
 

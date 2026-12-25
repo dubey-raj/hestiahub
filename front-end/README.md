@@ -16,7 +16,7 @@ npm install
 ```
 
 The frontend may run over HTTP for local development. Vite proxies same-origin `/api` requests
-to the HTTPS backend at `https://localhost:5197`, so the browser continues to use the secure API
+to the HTTPS backend at `https://localhost:44377`, so the browser continues to use the secure API
 and its protected cookies. Start the backend in a separate terminal first. Use only a synthetic
 development account because the local database permits `trust` authentication.
 

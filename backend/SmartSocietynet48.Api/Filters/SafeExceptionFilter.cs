@@ -9,6 +9,7 @@ using SmartSociety.Application.Reports;
 using SmartSociety.Application.Residents;
 using SmartSociety.Application.Societies;
 using SmartSocietynet48.Api.Auditing;
+using SmartSocietynet48.Api.Logging;
 
 namespace SmartSocietynet48.Api.Filters
 {
@@ -19,6 +20,8 @@ namespace SmartSocietynet48.Api.Filters
             if (context == null || context.Exception == null)
                 return;
             var exception = context.Exception;
+            ServerExceptionLog.Write(
+                exception, context.Request, "ApiUnhandledException");
             if (exception is SocietyValidationException ||
                 exception is ResidentValidationException ||
                 exception is BillingValidationException ||

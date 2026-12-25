@@ -31,7 +31,7 @@ The application returns a safe error when dependencies fail. Production applicat
 Database updates are **never** automatic at image build, application deployment, container creation, or startup. An authorized operator applies them separately after a coordinated backup and before activating a release.
 
 For a new SQL Server database, an authorized database operator reviews
-[`backend/sqlserver-setup.sql`](../backend/sqlserver-setup.sql) and follows its
+[`backend/db/sqlserver-setup.sql`](../backend/db/sqlserver-setup.sql) and follows its
 header and the [backend guide](../backend/README.md#sql-server-database-setup).
 It requires SQL Server 2022 or newer, compatibility level 150 or newer and database
 `CONTROL`. In SSMS, explicitly select and confirm the target, set the two guard

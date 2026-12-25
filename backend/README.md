@@ -69,7 +69,7 @@ remain outstanding.
 
 The schema owner is `SmartSociety.Infrastructure`; the net48 host must not apply
 separate migrations. An operator prepares the database using
-[`sqlserver-setup.sql`](sqlserver-setup.sql) in one SSMS query window. The script
+[`db/sqlserver-setup.sql`](db/sqlserver-setup.sql) in one SSMS query window. The script
 requires SQL Server 2022 or newer, database compatibility level 150 or newer, and
 database `CONTROL` permission. Confirm the selected database and an exclusive
 maintenance window, then set `@ExpectedDatabase` and `@ConfirmDestructiveReset`
@@ -81,6 +81,11 @@ and creates no administrator. Existing unmarked objects, incompatible ownership,
 external dependencies, explicit object permissions, or active database DDL triggers
 stop setup for review; do not remove unrelated objects to force a rerun. Obtain the
 first administrator through the approved external provisioning process.
+
+After schema setup, run [`db/sqlserver-seed-master-data.sql`](db/sqlserver-seed-master-data.sql)
+to create the global `PlatformAdministrator` Identity role. The script can also be
+rerun with an existing society ID to seed that society's default role-permission
+matrix. Society roles are assignment values, not additional ASP.NET Identity roles.
 
 Setup uses one transaction with visible errors. After a failure, inspect the error
 and transaction state, resolve the cause with the database owner, and check the
@@ -250,31 +255,18 @@ For deployment configuration, one-time production SQL scripts, coordinated backu
 [`docs/deployment-operations.md`](../docs/deployment-operations.md). Deployment support does not
 replace the required production-readiness and security review.
 
-The owner chose external provisioning for the first platform administrator. The optional
-command-line bootstrap below creates the identity using ASP.NET Core Identity password hashing.
-The platform role permits access to society profiles but does not grant society-record access.
-
 ## Initial platform administrator
 
-After applying the migration and configuring the settings above, an operator using the local
-launch profile can provision the first identity manually from a terminal:
+After applying the migration, use
+[`db/sqlserver-create-first-platform-admin.sql`](db/sqlserver-create-first-platform-admin.sql)
+to provision the first identity. The script requires a precomputed ASP.NET Core Identity
+password hash and runs only when the target database has no application users.
+The platform role permits access to society profiles but does
+not grant society-record access.
 
-```powershell
-dotnet run --project .\SmartSociety.Api\SmartSociety.Api.csproj --launch-profile "SmartSociety Provision First Administrator"
-```
-
-When configuration is supplied through environment variables instead, use:
-
-```powershell
-dotnet run --no-launch-profile --project .\SmartSociety.Api\SmartSociety.Api.csproj -- --provision-first-platform-admin
-```
-
-Run this command from `backend`. It prompts for an email and password; the password is hidden
-when typed in an interactive terminal. Do not put credentials in command arguments, source
-files, or chat. Identity validates the password and stores only its password hash. The
-command creates the `PlatformAdministrator` Identity role and assigns it to the new user in a
-single transaction. It refuses to run if any users or that role already exist, and it does not
-start the HTTP server. Other administrator-management workflows are not implemented.
+Keep the plaintext password outside the repository. The SQL script stores only the supplied
+Identity hash. It creates the user and role assignment atomically and refuses to alter an
+existing identity database.
 
 Provisioning the platform role does not grant access to resident, financial, or other protected
 society records. External provisioning remains an independently managed dependency.

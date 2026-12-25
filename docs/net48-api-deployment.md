@@ -36,20 +36,44 @@ scripts.
 
 ## Build and publish
 
+### Frontend-only update
+
+When the API is already published, build only the same-origin frontend:
+
+```powershell
+.\scripts\publish-iis-frontend.ps1 -OutputPath C:\deploy\smart-society\frontend-001
+```
+
+The script creates a clean production build with inherited `VITE_*` values removed,
+so the browser calls `/api/v1` on the current HTTPS host. Copy the contents of the
+generated frontend directory into the IIS application's published root. Preserve
+the API's `Web.config`, `bin` and `Global.asax`; do not replace the backend
+configuration with a frontend `Web.config`.
+
+The net48 API's request fallback already serves `index.html` for frontend routes
+while leaving `/api` routes for Web API.
+
+### Combined build
+
 From a Visual Studio Developer PowerShell at the repository root:
 
 ```powershell
-msbuild .\backend\SmartSociety.sln -restore -p:Configuration=Release
-msbuild .\backend\SmartSocietynet48.Api\SmartSocietynet48.Api.csproj `
-  -p:Configuration=Release -p:DeployOnBuild=true -p:PublishProfile=Compatibility
+.\scripts\publish-iis-net48.ps1 -OutputPath C:\deploy\smart-society\release-001
 ```
 
-Use Visual Studio MSBuild for the classic .NET Framework web application;
-`dotnet build` and `dotnet publish` do not supply its web application targets.
-The `Compatibility` profile deletes the previous output and writes an IIS layout
-to `artifacts\SmartSocietynet48.Api`. Binaries are under `bin`; `Web.config` and
-`Global.asax` are at the application root. Do not combine this directory with the
-`SmartSociety.Api` publish.
+Use Visual Studio Developer PowerShell for the classic .NET Framework web
+application; `dotnet publish` does not supply its web application targets. The
+script restores frontend dependencies, creates a clean Vite production build,
+publishes the net48 API, and combines both in a new IIS directory. Binaries are
+under `bin`; `Web.config`, `Global.asax`, `index.html`, and frontend assets are at
+the application root. API requests use the same origin through `/api`, so no
+production `VITE_API_ORIGIN` is required.
+
+Choose a new output path for every release. The script refuses to overwrite an
+existing directory and rejects local Vite environment files. After publishing,
+replace protected placeholders only in the staged `Web.config`, inspect the
+package, and upload that package to IIS. Do not combine this directory with a
+`SmartSociety.Api` .NET 10 publish.
 
 Build and publish results alone do not demonstrate a configured IIS site or live
 SQL Server interoperability.
@@ -84,22 +108,25 @@ of `:` and take precedence where supported.
 
 | Value | Requirement |
 |---|---|
-| `ConnectionStrings__Society` | Supply only through the protected process environment with a least-privileged SQL login and password. Remote connections require `Encrypt=True;TrustServerCertificate=False` and a trusted, hostname-matching certificate. |
+| `ConnectionStrings__Society` | Supply through the protected process environment or replace the placeholder in the deployed `Web.config` with a least-privileged SQL login and password. Remote connections require `Encrypt=True;TrustServerCertificate=False` and a trusted, hostname-matching certificate. |
 | `Authentication__Issuer`, `Authentication__Audience` | Exact JWT issuer and audience used by the existing host. Do not add wildcard values. |
-| `Authentication__SigningKey` | Process-environment secret with at least 32 UTF-8 bytes. It must be the same logical key used for interoperable JWTs. |
-| `Authentication__AntiforgeryKey` | Process-environment secret with at least 32 UTF-8 bytes. Keep this host-specific, separate from JWT signing and ASP.NET Core data-protection material. Preserve it during recycles to avoid invalidating valid in-flight tokens; rotating it requires a coordinated restart. |
+| `Authentication__SigningKey` | Protected value with at least 32 UTF-8 bytes. It may be supplied through the process environment or the deployed `Web.config`, and must match the logical key used for interoperable JWTs. |
+| `Authentication__AntiForgeryKey` | Protected value with at least 32 UTF-8 bytes. It may be supplied through the process environment or the deployed `Web.config`. Keep it host-specific and separate from JWT signing and ASP.NET Core data-protection material. Preserve it during recycles; rotating it requires a coordinated restart. |
 | `Authentication__EnableEndpoints` | The committed default is `true`. Override to `false` until HTTPS, configuration, schema, database, document and security review are complete. |
 | `Swagger__Enabled` | The committed default is `true`, including production. Override to `false` to disable Swagger, or restrict access at the server or network. |
+| `Diagnostics__DetailedErrors` | Defaults to `true` for IIS troubleshooting and writes exception and stack details to the IIS trace log and `App_Data\HestiaHubLogs\server-errors-YYYYMMDD.log`. Client responses remain sanitized. Restrict log access and set it to `false` after diagnosis if detailed server-side logging is no longer required. |
 | `Cors__AllowedOrigins` | Semicolon-separated exact HTTPS origins. No credentials, query, fragment, path, wildcard, or trailing slash are accepted. |
-| `Documents__RootDirectory` | Absolute, existing directory outside the IIS content root. Grant the application-pool identity only required read/write access; do not expose it through a static-file mapping or grant execute rights for uploads. |
+| `Documents__RootDirectory` | The committed `Web.config` uses `uploaded-docs` beneath the IIS application root and creates it at startup when needed. IIS blocks direct requests to this hidden segment. An absolute external directory is also supported. Grant the application-pool identity only required read/write access and no execute rights for uploads. |
 | `Payments__RecipientVpa` | The permitted recipient UPI VPA supplied through protected operational configuration when UPI requests are enabled. |
 | `Smtp__Host`, `Smtp__Port`, `Smtp__EnableSsl`, `Smtp__UserName`, `Smtp__FromAddress` | Optional SMTP delivery settings. Require TLS when configured. |
 | `Smtp__Password` | Optional process-environment secret. Never place it in `Web.config`, app content, command arguments, logs, or deployment transcripts. |
 
 The committed `Web.config` uses the existing API's development issuer and
-audience. Override both for production with the deployed API's exact values.
-Signing and antiforgery keys must still come from the protected process
-environment; do not put secrets in a source-controlled or published file.
+audience and contains placeholders for the protected values. Override both for
+production with the deployed API's exact values. Process-environment values take
+precedence over `Web.config`. Do not replace committed placeholders with secrets;
+set actual values only in the separately managed deployed `Web.config` or protected
+process configuration.
 IIS process environment, machine/user environment, and server configuration are
 privileged surfaces: restrict who can read them and protect backups and
 deployment logs.
