@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Text;
-using System.Web;
 using Microsoft.Data.SqlClient;
 using SmartSocietynet48.Api.Auditing;
 
@@ -56,24 +55,26 @@ namespace SmartSocietynet48.Api.Logging
                 builder.Append(" enable Diagnostics:DetailedErrors to include exception details.");
             }
 
-            var line = builder.ToString();
-            Trace.TraceError(line);
-
-            if (!detailed)
-                return;
+            var traceLine = builder.ToString();
+            Trace.TraceError(traceLine);
 
             try
             {
-                var root = HttpContext.Current == null
-                    ? AppDomain.CurrentDomain.BaseDirectory
-                    : HttpContext.Current.Server.MapPath("~/App_Data");
-                var directory = Path.Combine(root, "HestiaHubLogs");
+                var directory = Path.Combine(
+                    AppDomain.CurrentDomain.BaseDirectory, "App_Data", "HestiaHubLogs");
                 Directory.CreateDirectory(directory);
                 var path = Path.Combine(
                     directory, "server-errors-" + DateTime.UtcNow.ToString("yyyyMMdd") + ".log");
-                File.AppendAllText(
-                    path, line + Environment.NewLine + Environment.NewLine,
-                    Encoding.UTF8);
+                var fileLine = detailed
+                    ? traceLine
+                    : traceLine + " exception=" + exception;
+                lock (FileLock)
+                {
+                    File.AppendAllText(
+                        path, fileLine + Environment.NewLine + Environment.NewLine,
+                        Encoding.UTF8);
+                    DeleteExpiredLogs(directory);
+                }
             }
             catch (Exception loggingException)
             {
@@ -93,6 +94,15 @@ namespace SmartSocietynet48.Api.Logging
             return bool.TryParse(value, out enabled) && enabled;
         }
 
+        private static void DeleteExpiredLogs(string directory)
+        {
+            var cutoff = DateTime.UtcNow.AddDays(-30);
+            foreach (var file in Directory.GetFiles(
+                directory, "server-errors-*.log", SearchOption.TopDirectoryOnly))
+                if (File.GetLastWriteTimeUtc(file) < cutoff)
+                    File.Delete(file);
+        }
+
         private static SqlException FindSqlException(Exception exception)
         {
             for (var current = exception; current != null; current = current.InnerException)
@@ -110,5 +120,7 @@ namespace SmartSocietynet48.Api.Logging
                 ? "-"
                 : value.Replace("\r", string.Empty).Replace("\n", string.Empty);
         }
+
+        private static readonly object FileLock = new object();
     }
 }

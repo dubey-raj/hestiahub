@@ -69,7 +69,7 @@ namespace SmartSocietynet48.Api.Infrastructure
             Notifications = new NotificationStore(
                 Database, Clock, NotificationWorkflows, Email);
             FinancialNotifications = new FinancialNotifications(
-                Database, Notifications);
+                Database, Notifications, Email);
             Financial = new FinancialTransactionAdapter(Database);
             Financial.SetWorkflow(new FinancialTransactionWorkflow(
                 Financial, Audit, Clock));

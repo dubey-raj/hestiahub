@@ -15,8 +15,8 @@ using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Domain.Payments;
 using SmartSociety.Domain.Societies;
+using SmartSocietynet48.Infrastructure.Documents;
 using SmartSocietynet48.Infrastructure.Persistence;
-using SmartSocietynet48.Infrastructure.Reports;
 
 namespace SmartSocietynet48.Infrastructure.Billing
 {
@@ -536,21 +536,9 @@ namespace SmartSocietynet48.Infrastructure.Billing
                 societyId, invoiceId, cancellationToken);
             if (invoice == null)
                 return null;
-            return SimplePdfSerializer.Create(
-                "Invoice " + invoice.Id.ToString("D"),
-                new[]
-                {
-                    invoice.SocietyName,
-                    invoice.SocietyAddress,
-                    "Flat " + invoice.FlatIdentifier,
-                    "Period " + invoice.PeriodStartDate + " to " + invoice.PeriodEndDate,
-                    "Issued " + invoice.IssueDate + " due " + invoice.DueDate,
-                    "Total payable INR " + invoice.TotalPayable.ToString("0.00", CultureInfo.InvariantCulture),
-                    invoice.AmountInWords
-                }.Concat(invoice.Lines.Select(line =>
-                    line.RuleName + " | " +
-                    line.Amount.ToString("0.00", CultureInfo.InvariantCulture) +
-                    " + tax " + line.TaxAmount.ToString("0.00", CultureInfo.InvariantCulture))));
+            var paymentRequest = await EnsureCurrentAsync(
+                societyId, invoice, cancellationToken);
+            return InvoicePdfSerializer.Serialize(invoice, paymentRequest.Request);
         }
 
         public async Task<InvoiceGenerationResult> GenerateAsync(

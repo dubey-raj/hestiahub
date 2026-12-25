@@ -14,8 +14,8 @@ using SmartSociety.Application.Stores;
 using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Payments;
 using SmartSociety.Domain.Societies;
+using SmartSocietynet48.Infrastructure.Documents;
 using SmartSocietynet48.Infrastructure.Persistence;
-using SmartSocietynet48.Infrastructure.Reports;
 
 namespace SmartSocietynet48.Infrastructure.Payments
 {
@@ -460,19 +460,7 @@ namespace SmartSocietynet48.Infrastructure.Payments
                 societyId, paymentId, cancellationToken);
             if (details == null)
                 return null;
-            return SimplePdfSerializer.Create(
-                "Payment Receipt " + details.Id.ToString("D"),
-                new[]
-                {
-                    details.SocietyName,
-                    "Flat " + details.FlatIdentifier,
-                    "Date " + details.Date,
-                    "Amount INR " + details.Amount,
-                    "Mode " + details.Mode,
-                    "Reference " + details.PayerReference,
-                    details.AmountInWords
-                }.Concat(details.Allocations.Select(item =>
-                    "Invoice " + item.BillNo + " INR " + item.Amount)));
+            return ReceiptPdfSerializer.Serialize(details);
         }
 
         public async Task<FinancialAdjustmentRecord> AdjustAsync(
@@ -957,13 +945,15 @@ namespace SmartSocietynet48.Infrastructure.Payments
         {
             var payment = await LoadPaymentRowAsync(
                 societyId, paymentId, cancellationToken);
-            var allocations = await _database.QueryAsync<PaymentAllocationRecord>(
-                @"SELECT ""InvoiceId"", to_char(SUM(""Amount""), 'FM9999999999990.00') AS ""Amount""
+            var allocationRows = await _database.QueryAsync<AllocationSummaryRow>(
+                @"SELECT ""InvoiceId"", SUM(""Amount"") AS ""Amount""
                   FROM ""PaymentAllocations""
                   WHERE ""SocietyId"" = @SocietyId AND ""PaymentId"" = @PaymentId
                   GROUP BY ""InvoiceId"" ORDER BY ""InvoiceId""",
                 new { SocietyId = societyId, PaymentId = paymentId },
                 cancellationToken);
+            var allocations = allocationRows.Select(row =>
+                new PaymentAllocationRecord(row.InvoiceId, Money(row.Amount))).ToList();
             var penalty = await _database.ExecuteScalarAsync<decimal?>(
                 @"SELECT COALESCE(SUM(""Amount"" + ""TaxAmount""), 0)
                   FROM ""PenaltySettlements""
@@ -1140,6 +1130,12 @@ namespace SmartSocietynet48.Infrastructure.Payments
             public decimal Amount { get; set; }
             public string Source { get; set; }
             public DateTimeOffset CreatedAt { get; set; }
+        }
+
+        private sealed class AllocationSummaryRow
+        {
+            public Guid InvoiceId { get; set; }
+            public decimal Amount { get; set; }
         }
 
         private sealed class InvoiceLineOutstandingRow

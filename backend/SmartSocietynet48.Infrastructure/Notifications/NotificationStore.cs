@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Mail;
@@ -266,29 +267,7 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                 return;
             try
             {
-                using (var message = new MailMessage())
-                {
-                    message.From = new MailAddress(_settings.FromAddress);
-                    message.To.Add(new MailAddress(address));
-                    message.Subject = content.Subject;
-                    message.Body = content.Body;
-                    message.IsBodyHtml = false;
-                    foreach (var attachment in content.Attachments)
-                        message.Attachments.Add(new Attachment(
-                            new System.IO.MemoryStream(attachment.Content, false),
-                            attachment.FileName, attachment.ContentType));
-                    using (var client = new SmtpClient(_settings.Host, _settings.Port)
-                    {
-                        EnableSsl = _settings.EnableSsl
-                    })
-                    {
-                        if (!string.IsNullOrWhiteSpace(_settings.UserName))
-                            client.Credentials = new NetworkCredential(
-                                _settings.UserName, _settings.Password);
-                        cancellationToken.ThrowIfCancellationRequested();
-                        await client.SendMailAsync(message);
-                    }
-                }
+                await SendToAddressAsync(address, content, cancellationToken);
             }
             catch (SmtpException exception)
             {
@@ -311,11 +290,64 @@ namespace SmartSocietynet48.Infrastructure.Notifications
             }
         }
 
+        public async Task SendToAddressAsync(
+            string address, NotificationEmailContent content,
+            CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(address))
+            {
+                Trace.TraceWarning("SMTP dispatch skipped because recipient address is empty.");
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(_settings.Host) ||
+                string.IsNullOrWhiteSpace(_settings.FromAddress))
+            {
+                Trace.TraceWarning("SMTP dispatch skipped because host or sender address is empty.");
+                return;
+            }
+            Trace.TraceInformation(
+                "SMTP dispatch entered; host={0}; port={1}; ssl={2}; recipient={3}.",
+                _settings.Host, _settings.Port, _settings.EnableSsl, address);
+            using (var message = new MailMessage())
+            {
+                message.From = new MailAddress(_settings.FromAddress);
+                message.To.Add(new MailAddress(address));
+                message.Subject = content.Subject;
+                message.Body = content.Body;
+                message.IsBodyHtml = false;
+                foreach (var attachment in content.Attachments)
+                    message.Attachments.Add(new Attachment(
+                        new System.IO.MemoryStream(attachment.Content, false),
+                        attachment.FileName, attachment.ContentType));
+                using (var client = new SmtpClient(_settings.Host, _settings.Port)
+                {
+                    EnableSsl = _settings.EnableSsl,
+                    UseDefaultCredentials = false,
+                    DeliveryMethod = SmtpDeliveryMethod.Network
+                })
+                {
+                    if (!string.IsNullOrWhiteSpace(_settings.UserName))
+                        client.Credentials = new NetworkCredential(
+                            _settings.UserName, _settings.Password);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await client.SendMailAsync(message);
+                }
+            }
+            Trace.TraceInformation(
+                "SMTP dispatch completed; recipient={0}.", address);
+        }
+
         private Task<string> ResolveRecipientAsync(
             string recipientUserId, CancellationToken cancellationToken)
         {
             return _database.ExecuteScalarAsync<string>(
-                @"SELECT ""Email"" FROM ""AspNetUsers"" WHERE ""Id"" = @UserId",
+                @"SELECT TOP (1) COALESCE(r.""Email"", u.""Email"")
+                  FROM ""AspNetUsers"" u
+                  LEFT JOIN ""Residents"" r ON LOWER(CONVERT(nvarchar(36), r.""UserId"")) =
+                    LOWER(CONVERT(nvarchar(36), u.""Id""))
+                    AND r.""Status"" = 'Active'
+                  WHERE u.""Id"" = @UserId
+                    AND (r.""Email"" IS NOT NULL OR u.""Email"" IS NOT NULL)",
                 new { UserId = Guid.Parse(recipientUserId) }, cancellationToken);
         }
     }

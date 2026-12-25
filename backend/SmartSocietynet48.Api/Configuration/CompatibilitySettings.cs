@@ -165,8 +165,7 @@ namespace SmartSocietynet48.Api.Configuration
 
         private static string SecureOptional(string key)
         {
-            var value = Environment.GetEnvironmentVariable(
-                key.Replace(":", "__"));
+            var value = App(key);
             if (IsPlaceholder(value))
                 throw new ConfigurationErrorsException(
                     "The secure configuration value '" + key +

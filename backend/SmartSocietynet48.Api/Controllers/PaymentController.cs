@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
@@ -15,6 +16,7 @@ using SmartSociety.Application.Payments;
 using SmartSociety.Application.Security;
 using SmartSociety.Domain.Auditing;
 using SmartSocietynet48.Api.Auditing;
+using SmartSocietynet48.Api.Logging;
 using SmartSocietynet48.Api.Serialization;
 
 namespace SmartSocietynet48.Api.Controllers
@@ -73,6 +75,9 @@ namespace SmartSocietynet48.Api.Controllers
             if (result.Disposition == FinancialSubmissionDisposition.Committed &&
                 result.Outcome != null && result.Outcome.JsonBody != null)
             {
+                Trace.TraceInformation(
+                    "Payment notification dispatch started; payment submission={0}; trace={1}.",
+                    request.SubmissionIdentifier, RequestAudit.TraceId(Request));
                 try
                 {
                     var payment =
@@ -85,17 +90,33 @@ namespace SmartSocietynet48.Api.Controllers
                         var pdf = await Services.Payments.GetReceiptAsync(
                             societyId, payment.Id, CancellationToken.None);
                         if (details != null && pdf != null)
+                        {
+                            Trace.TraceInformation(
+                                "Payment notification details ready; payment={0}; trace={1}.",
+                                payment.Id, RequestAudit.TraceId(Request));
                             await Services.FinancialNotifications.SendRecordedAsync(
                                 societyId, details, pdf, CancellationToken.None);
+                        }
+                        else
+                            Trace.TraceWarning(
+                                "Payment notification skipped; payment={0}; details={1}; pdf={2}; trace={3}.",
+                                payment.Id, details != null, pdf != null,
+                                RequestAudit.TraceId(Request));
                     }
                 }
-                catch (Exception)
+                catch (Exception exception)
                 {
+                    ServerExceptionLog.Write(
+                        exception, Request, "PaymentNotification");
                     RequestAudit.Stage(
                         Request, "PaymentNotification", "Notification",
                         AuditOutcome.Failed, societyId);
                 }
             }
+            else
+                Trace.TraceInformation(
+                    "Payment notification not dispatched; disposition={0}; trace={1}.",
+                    result.Disposition, RequestAudit.TraceId(Request));
             return FinancialResponse(result);
         }
 
