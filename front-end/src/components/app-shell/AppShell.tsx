@@ -3,6 +3,7 @@ import { Box } from '@mui/material'
 import type { PaletteMode } from '@mui/material'
 import type { ReactNode } from 'react'
 import PageHeader from '../ui/PageHeader'
+import PageState from '../ui/PageState'
 import AppHeader from './AppHeader'
 import AppSidebar from './AppSidebar'
 import type {
@@ -43,6 +44,10 @@ export default function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false)
   const pageRef = useRef<HTMLDivElement>(null)
   const activeItem = items.find((item) => item.id === activeId) ?? null
+  const unavailableDestination = activeId !== null && activeItem === null
+  const selectAllowedDestination = (id: WorkspaceDestination) => {
+    if (items.some((item) => item.id === id)) onSelect(id)
+  }
 
   useEffect(() => {
     if (activeId) pageRef.current?.focus()
@@ -55,7 +60,7 @@ export default function AppShell({
         activeId={activeId}
         collapsed={collapsed}
         mobileOpen={mobileOpen}
-        onSelect={onSelect}
+        onSelect={selectAllowedDestination}
         onToggleCollapsed={() => setCollapsed((value) => !value)}
         onMobileClose={() => setMobileOpen(false)}
       />
@@ -70,8 +75,10 @@ export default function AppShell({
           onMenu={() => setMobileOpen(true)}
           onBack={onBack}
           onToggleTheme={onToggleTheme}
-          onNotifications={() => onSelect('notifications')}
+          onNotifications={() => selectAllowedDestination('notifications')}
           onSignOut={onSignOut}
+          onMyProfile={() => selectAllowedDestination('account-profile')}
+          onChangePassword={() => selectAllowedDestination('security')}
         />
         <Box
           component="section"
@@ -83,7 +90,13 @@ export default function AppShell({
           <PageHeader
             title={activeItem?.label ?? societyName}
           />
-          {children}
+          {unavailableDestination ? (
+            <PageState
+              kind="error"
+              title="Destination unavailable"
+              message="This destination is not available for your current society roles."
+            />
+          ) : children}
         </Box>
       </Box>
     </Box>

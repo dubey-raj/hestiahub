@@ -85,6 +85,17 @@ public sealed class Invoice
     public required string Currency { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public required string CreatedBy { get; set; }
+    public InvoiceRecipientType RecipientType { get; set; }
+    public required string RecipientName { get; set; }
+    public Guid? RecipientPersonProfileId { get; set; }
+    public Guid? RecipientAssignmentId { get; set; }
+    public DateTimeOffset RecipientResolvedAt { get; set; }
+}
+
+public enum InvoiceRecipientType
+{
+    Person = 1,
+    Society = 2
 }
 
 public sealed class InvoiceLine

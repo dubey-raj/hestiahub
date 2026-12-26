@@ -192,13 +192,11 @@ namespace SmartSocietynet48.Infrastructure.Reports
         {
             var today = _clock.IndiaToday();
             var ownerships = await _database.QueryAsync<OwnershipScopeRow>(
-                @"SELECT o.""FlatId"", o.""EffectiveFrom"", o.""EffectiveUntil""
-                  FROM ""Ownerships"" o
-                  JOIN ""Residents"" r ON r.""Id"" = o.""ResidentId""
-                    AND r.""SocietyId"" = o.""SocietyId""
-                  WHERE o.""SocietyId"" = @SocietyId AND r.""UserId"" = @UserId
-                    AND r.""Status"" = 'Active' AND o.""EffectiveFrom"" <= @Today
-                    AND (o.""EffectiveUntil"" IS NULL OR o.""EffectiveUntil"" >= @Today)",
+                @"SELECT h.""FlatId"", h.""EffectiveFrom"", h.""EffectiveUntil""
+                  FROM ""HouseholdAssignments"" h
+                  WHERE h.""SocietyId"" = @SocietyId AND h.""AccountId"" = @UserId
+                    AND h.""EffectiveFrom"" <= @Today
+                    AND (h.""EffectiveUntil"" IS NULL OR h.""EffectiveUntil"" >= @Today)",
                 new { SocietyId = societyId, UserId = Guid.Parse(userId), Today = today },
                 cancellationToken);
             var flatIds = ownerships.Select(item => item.FlatId).Distinct().ToList();
@@ -687,13 +685,13 @@ namespace SmartSocietynet48.Infrastructure.Reports
                   WHERE f.""SocietyId"" = @SocietyId",
                 new { SocietyId = societyId }, cancellationToken);
             var owners = await _database.QueryAsync<AnnualOwnerRow>(
-                @"SELECT o.""FlatId"", r.""FullName""
-                  FROM ""Ownerships"" o
-                  JOIN ""Residents"" r ON r.""Id"" = o.""ResidentId""
-                    AND r.""SocietyId"" = o.""SocietyId""
-                  WHERE o.""SocietyId"" = @SocietyId
-                    AND o.""EffectiveFrom"" <= @Today
-                    AND (o.""EffectiveUntil"" IS NULL OR o.""EffectiveUntil"" >= @Today)
+                @"SELECT h.""FlatId"", r.""FullName""
+                  FROM ""HouseholdAssignments"" h
+                  JOIN ""Residents"" r ON r.""Id"" = h.""PersonProfileId""
+                    AND r.""SocietyId"" = h.""SocietyId""
+                  WHERE h.""SocietyId"" = @SocietyId
+                    AND h.""EffectiveFrom"" <= @Today
+                    AND (h.""EffectiveUntil"" IS NULL OR h.""EffectiveUntil"" >= @Today)
                     AND r.""Status"" = 'Active'",
                 new { SocietyId = societyId, Today = today }, cancellationToken);
             var ownerNames = owners.GroupBy(item => item.FlatId)

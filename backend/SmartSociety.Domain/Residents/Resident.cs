@@ -23,8 +23,12 @@ public sealed class FamilyMember
     public Guid Id { get; set; }
     public Guid SocietyId { get; set; }
     public Guid ResidentId { get; set; }
+    public Guid? HouseholdAssignmentId { get; set; }
+    public Guid? PersonProfileId { get; set; }
     public required string Name { get; set; }
     public required string Relationship { get; set; }
+    public CivilDate EffectiveFrom { get; set; }
+    public CivilDate? EffectiveUntil { get; set; }
 }
 
 public sealed class Ownership

@@ -160,14 +160,14 @@ public sealed class ReportService(
                 WingName = wing.Name
             }).ToListAsync(cancellationToken);
         var activeOwners = await (
-            from ownership in db.Ownerships.AsNoTracking()
+            from assignment in db.HouseholdAssignments.AsNoTracking()
             join resident in db.Residents.AsNoTracking()
-                on new { ownership.ResidentId, ownership.SocietyId }
+                on new { ResidentId = assignment.PersonProfileId, assignment.SocietyId }
                 equals new { ResidentId = resident.Id, resident.SocietyId }
-            where ownership.SocietyId == societyId && ownership.EffectiveFrom <= today &&
-                (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= today) &&
+            where assignment.SocietyId == societyId && assignment.EffectiveFrom <= today &&
+                (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= today) &&
                 resident.Status == ResidentStatus.Active
-            select new { ownership.FlatId, resident.FullName })
+            select new { assignment.FlatId, resident.FullName })
             .ToListAsync(cancellationToken);
         var ownerNamesByFlat = activeOwners.GroupBy(item => item.FlatId)
             .ToDictionary(
@@ -523,14 +523,14 @@ public sealed class ReportService(
             .Where(item => item.SocietyId == societyId && item.UserId == userId &&
                 item.Status == ResidentStatus.Active)
             .Select(item => item.Id).ToListAsync(cancellationToken);
-        var ownerships = await db.Ownerships.AsNoTracking()
+        var assignments = await db.HouseholdAssignments.AsNoTracking()
             .Where(item => item.SocietyId == societyId && ids.Contains(item.FlatId) &&
-                residentIds.Contains(item.ResidentId))
+                residentIds.Contains(item.PersonProfileId))
             .ToListAsync(cancellationToken);
-        var scope = requested.Where(record => ownerships.Any(ownership =>
-                ownership.FlatId == record.FlatId &&
-                ownership.EffectiveFrom <= record.Date &&
-                (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= record.Date)))
+        var scope = requested.Where(record => assignments.Any(assignment =>
+                assignment.FlatId == record.FlatId &&
+                assignment.EffectiveFrom <= record.Date &&
+                (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= record.Date)))
             .ToHashSet();
         return scope;
     }

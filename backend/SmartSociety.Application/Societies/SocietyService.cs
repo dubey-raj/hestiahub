@@ -2,21 +2,28 @@ namespace SmartSociety.Application.Societies;
 
 public sealed record NamedRecord(Guid Id, string Name);
 
-public sealed record SocietyRegistration(string Name, string Address, string FinancialYearDefinition);
+public sealed record SocietyRegistration(
+    string Prefix, string Name, string Address, string FinancialYearDefinition);
 
-public sealed record SocietyCreated(Guid Id, string Name);
+public sealed record SocietyAdministratorCredential(
+    string UserId, string Username, string TemporaryPassword, bool PasswordChangeRequired);
+
+public sealed record SocietyCreated(
+    Guid Id, string Name, SocietyAdministratorCredential? Administrator = null);
 
 public sealed record InitialAdministratorCreated(string UserId, string Email, Guid MembershipId);
 
 public sealed record SocietyUserCreation(
-    string Email,
-    string Password,
+    string Username,
+    string? Email,
     string Role,
     CivilDate EffectiveFrom,
     CivilDate? EffectiveUntil);
 
 public sealed record SocietyUserCreated(
     string UserId,
+    string Username,
+    string? TemporaryPassword,
     Guid MembershipId,
     string Role,
     string Status,
@@ -79,11 +86,23 @@ public interface ISocietyService
         string identifier, string type, decimal area, int parkingCount, bool usesSharedParking,
         string occupancyStatus,
         CancellationToken cancellationToken);
+    Task<FlatRecord> UpdateFlatStatusAsync(
+        string actorId,
+        string traceId,
+        Guid societyId,
+        Guid flatId,
+        string status,
+        string reason,
+        CancellationToken cancellationToken);
     Task<SocietyPage<MembershipRecord>> ListMembershipsAsync(
         Guid societyId, int page, int pageSize, CancellationToken cancellationToken);
     Task<MembershipRecord> AssignMembershipAsync(
         string actorId, string traceId, Guid societyId, string userId, string role,
         CivilDate effectiveFrom, CivilDate? effectiveUntil, CancellationToken cancellationToken);
+    Task<MembershipRecord> UpdateMembershipAsync(
+        string actorId, string traceId, Guid societyId, Guid membershipId,
+        string role, CivilDate effectiveFrom, CivilDate? effectiveUntil,
+        CancellationToken cancellationToken);
     Task<SocietyPage<PermissionRecord>> ListPermissionsAsync(
         Guid societyId, int page, int pageSize, CancellationToken cancellationToken);
     Task ReplacePermissionsAsync(

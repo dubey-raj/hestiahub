@@ -59,13 +59,13 @@ namespace SmartSocietynet48.Api.Controllers
                 return Invalid("Invalid antiforgery token.");
             }
             if (request == null ||
-                string.IsNullOrWhiteSpace(request.Email) ||
+                string.IsNullOrWhiteSpace(request.Username) ||
                 string.IsNullOrEmpty(request.Password))
             {
-                return Invalid("Email and password are required.");
+                return Invalid("Username and password are required.");
             }
             var account = await Services.Identity.GetPasswordRecordAsync(
-                request.Email, cancellationToken);
+                request.Username.Trim(), cancellationToken);
             var locked = account != null && account.LockoutEnabled &&
                     account.LockoutEnd.HasValue &&
                     account.LockoutEnd.Value > DateTimeOffset.UtcNow;
@@ -85,6 +85,19 @@ namespace SmartSocietynet48.Api.Controllers
                 {
                     RequestMessage = Request
                 };
+            }
+            var credentialState = await Services.Identity.FindAsync(
+                account.Id, cancellationToken);
+            if (credentialState != null && credentialState.MustChangePassword)
+            {
+                RequestAudit.StageForActor(
+                    Request, account.Id, "Login", "Session",
+                    AuditOutcome.Succeeded, null, null);
+                return Request.CreateResponse(HttpStatusCode.OK, new
+                {
+                    passwordChangeRequired = true,
+                    username = request.Username.Trim()
+                });
             }
             var rawToken = CreateRefreshToken();
             var now = DateTimeOffset.UtcNow;
@@ -243,6 +256,69 @@ namespace SmartSocietynet48.Api.Controllers
             };
         }
 
+        [HttpPost]
+        [Route("password/change")]
+        public async Task<HttpResponseMessage> ChangePassword(
+            PasswordChangeRequest request, CancellationToken cancellationToken)
+        {
+            var antiforgery = new AntiforgeryService(
+                Services.Settings.AntiforgeryKey);
+            if (!antiforgery.Validate(
+                    new HttpRequestWrapper(HttpContext.Current.Request)))
+                return Invalid("Invalid antiforgery token.");
+            if (request == null ||
+                string.IsNullOrWhiteSpace(request.Username) ||
+                string.IsNullOrEmpty(request.CurrentPassword) ||
+                string.IsNullOrEmpty(request.NewPassword))
+                return Invalid(
+                    "Username, current password, and new password are required.");
+            var changed = await Services.Identity.ChangePasswordAsync(
+                request.Username.Trim(),
+                request.CurrentPassword,
+                request.NewPassword,
+                DateTimeOffset.UtcNow,
+                cancellationToken);
+            if (!changed)
+            {
+                RequestAudit.Stage(
+                    Request, "ChangePassword", "Account", AuditOutcome.Denied);
+                return Invalid("The current password or new password is invalid.");
+            }
+            RequestAudit.Stage(
+                Request, "ChangePassword", "Account", AuditOutcome.Succeeded);
+            return new HttpResponseMessage(HttpStatusCode.NoContent)
+            {
+                RequestMessage = Request
+            };
+        }
+
+        [HttpPost]
+        [Route("~/api/v1/platform/accounts/{userId}/password/reset")]
+        [Authorize]
+        public async Task<HttpResponseMessage> ResetPassword(
+            string userId, CancellationToken cancellationToken)
+        {
+            if (!await Services.Identity.IsPlatformAdministratorAsync(
+                    Actor, cancellationToken))
+            {
+                RequestAudit.Stage(
+                    Request, "ResetPassword", "Account", AuditOutcome.Denied);
+                return Forbidden();
+            }
+            var temporaryPassword =
+                new AccountWorkflows().GenerateTemporaryPassword();
+            await Services.Identity.ResetPasswordAsync(
+                userId, Actor, temporaryPassword, DateTimeOffset.UtcNow,
+                cancellationToken);
+            RequestAudit.Stage(
+                Request, "ResetPassword", "Account", AuditOutcome.Succeeded);
+            return Request.CreateResponse(HttpStatusCode.OK, new
+            {
+                temporaryPassword,
+                passwordChangeRequired = true
+            });
+        }
+
         private async Task<HttpResponseMessage> AccessResponseAsync(
             string userId, Guid sessionId, DateTimeOffset now,
             CancellationToken cancellationToken)
@@ -252,6 +328,14 @@ namespace SmartSocietynet48.Api.Controllers
                     userId, cancellationToken);
             var roles = await Services.Access.GetEffectiveRolesAsync(
                 userId, cancellationToken);
+            var account = await Services.Identity.FindByIdAsync(
+                userId, cancellationToken);
+            var displayName = await Services.Database.ExecuteScalarAsync<string>(
+                @"SELECT TOP (1) ""FullName"" FROM ""Residents""
+                  WHERE ""UserId"" = @UserId
+                  ORDER BY ""Id""",
+                new { UserId = Guid.Parse(userId) },
+                cancellationToken) ?? account?.Username ?? userId;
             var expires = now.Add(AccessLifetime);
             var token = new JwtSecurityToken(
                 Services.Settings.JwtIssuer,
@@ -260,6 +344,8 @@ namespace SmartSocietynet48.Api.Controllers
                 {
                     new Claim(JwtRegisteredClaimNames.Sub, userId),
                     new Claim("sid", sessionId.ToString("D")),
+                    new Claim("username", account?.Username ?? userId),
+                    new Claim("display_name", displayName),
                     new Claim("platform_admin", platformAdmin ? "true" : "false"),
                     new Claim("society_roles", JsonConvert.SerializeObject(roles))
                 },
@@ -329,7 +415,14 @@ namespace SmartSocietynet48.Api.Controllers
 
     public sealed class LoginRequest
     {
-        public string Email { get; set; }
+        public string Username { get; set; }
         public string Password { get; set; }
+    }
+
+    public sealed class PasswordChangeRequest
+    {
+        public string Username { get; set; }
+        public string CurrentPassword { get; set; }
+        public string NewPassword { get; set; }
     }
 }

@@ -5,6 +5,7 @@ public sealed class Building
     public Guid Id { get; set; }
     public Guid SocietyId { get; set; }
     public required string Name { get; set; }
+    public required string Prefix { get; set; }
 }
 
 public sealed class Wing
@@ -13,6 +14,7 @@ public sealed class Wing
     public Guid SocietyId { get; set; }
     public Guid BuildingId { get; set; }
     public required string Name { get; set; }
+    public required string Prefix { get; set; }
 }
 
 public sealed class Floor
@@ -26,8 +28,12 @@ public sealed class Floor
 public enum FlatOccupancyStatus
 {
     Vacant = 1,
-    OwnerOccupied = 2,
-    TenantOccupied = 3
+    OccupiedOwner = 2,
+    OccupiedTenant = 3,
+    Unsold = 4,
+    SocietyOwned = 5,
+    OwnerOccupied = OccupiedOwner,
+    TenantOccupied = OccupiedTenant
 }
 
 public sealed class Flat

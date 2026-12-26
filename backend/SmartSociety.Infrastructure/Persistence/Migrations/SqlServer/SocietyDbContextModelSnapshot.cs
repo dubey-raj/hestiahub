@@ -487,6 +487,26 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                     b.Property<DateOnly>("IssueDate")
                         .HasColumnType("date");
 
+                    b.Property<Guid?>("RecipientAssignmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RecipientName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<Guid?>("RecipientPersonProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("RecipientResolvedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("RecipientType")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<Guid>("SocietyId")
                         .HasColumnType("uniqueidentifier");
 
@@ -511,9 +531,13 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
 
                     b.HasIndex("CreatedBy");
 
+                    b.HasIndex("RecipientAssignmentId");
+
                     b.HasIndex("CycleId", "SocietyId");
 
                     b.HasIndex("FlatId", "SocietyId");
+
+                    b.HasIndex("RecipientPersonProfileId", "SocietyId");
 
                     b.HasIndex("SocietyId", "IssueDate");
 
@@ -845,6 +869,33 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         .IsUnique();
 
                     b.ToTable("Documents", "dbo");
+                });
+
+            modelBuilder.Entity("SmartSociety.Domain.Identity.AccountCredentialState", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("InitialPasswordIssuedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("LastResetAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("LastResetBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("MustChangePassword")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTimeOffset?>("PasswordChangedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("LastResetBy");
+
+                    b.ToTable("AccountCredentialStates", "dbo");
                 });
 
             modelBuilder.Entity("SmartSociety.Domain.Notifications.Notification", b =>
@@ -1375,11 +1426,23 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateOnly>("EffectiveFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("EffectiveUntil")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("HouseholdAssignmentId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)")
                         .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<Guid?>("PersonProfileId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Relationship")
                         .IsRequired()
@@ -1402,6 +1465,135 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                     b.HasIndex("ResidentId", "Name", "Relationship");
 
                     b.ToTable("FamilyMembers", "dbo");
+                });
+
+            modelBuilder.Entity("SmartSociety.Domain.Residents.HouseholdAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("EffectiveFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("EffectiveUntil")
+                        .HasColumnType("date");
+
+                    b.Property<string>("EndReason")
+                        .HasColumnType("nvarchar(max)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("EndedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FlatId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsPrimary")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<Guid>("PersonProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SocietyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "SocietyId");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("CreatedBy");
+
+                    b.HasIndex("EndedBy");
+
+                    b.HasIndex("FlatId", "SocietyId");
+
+                    b.HasIndex("PersonProfileId", "SocietyId");
+
+                    b.HasIndex("SocietyId", "FlatId")
+                        .IsUnique()
+                        .HasFilter("[EffectiveUntil] IS NULL AND [IsPrimary] = 1");
+
+                    b.HasIndex("SocietyId", "AccountId", "EffectiveFrom");
+
+                    b.HasIndex("SocietyId", "FlatId", "EffectiveFrom");
+
+                    b.ToTable("HouseholdAssignments", "dbo", t =>
+                        {
+                            t.HasCheckConstraint("CK_HouseholdAssignment_EffectiveDates", "\"EffectiveUntil\" IS NULL OR \"EffectiveUntil\" >= \"EffectiveFrom\"");
+
+                            t.HasCheckConstraint("CK_HouseholdAssignment_Kind", "\"Kind\" IN ('Owner', 'Tenant')");
+
+                            t.HasCheckConstraint("CK_HouseholdAssignment_Primary", "\"IsPrimary\" = 1");
+                        });
+                });
+
+            modelBuilder.Entity("SmartSociety.Domain.Residents.LegacyAssignmentReconciliation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ConflictType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<DateTimeOffset>("DetectedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("FlatId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("LegacyRecordIds")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("Resolution")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<DateTimeOffset?>("ResolvedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("ResolvedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SocietyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ResolvedBy");
+
+                    b.HasIndex("FlatId", "SocietyId");
+
+                    b.HasIndex("SocietyId", "FlatId", "ResolvedAt");
+
+                    b.ToTable("LegacyAssignmentReconciliations", "dbo");
                 });
 
             modelBuilder.Entity("SmartSociety.Domain.Residents.Occupancy", b =>
@@ -1534,6 +1726,84 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         });
                 });
 
+            modelBuilder.Entity("SmartSociety.Domain.Residents.TenantApprovalRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("AssignmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("BatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("DecisionReason")
+                        .HasColumnType("nvarchar(max)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<Guid>("FlatId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PersonProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("ProposedEffectiveFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("ProposedEffectiveUntil")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("ReviewedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SocietyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<DateTimeOffset>("SubmittedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("SubmittedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignmentId");
+
+                    b.HasIndex("ReviewedBy");
+
+                    b.HasIndex("SubmittedBy");
+
+                    b.HasIndex("FlatId", "SocietyId");
+
+                    b.HasIndex("PersonProfileId", "SocietyId");
+
+                    b.HasIndex("SocietyId", "FlatId", "Status");
+
+                    b.ToTable("TenantApprovalRequests", "dbo", t =>
+                        {
+                            t.HasCheckConstraint("CK_TenantApprovalRequest_Decision", "(\"Status\" = 'Pending' AND \"ReviewedBy\" IS NULL) OR (\"Status\" <> 'Pending' AND \"ReviewedBy\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_TenantApprovalRequest_EffectiveDates", "\"ProposedEffectiveUntil\" IS NULL OR \"ProposedEffectiveUntil\" >= \"ProposedEffectiveFrom\"");
+
+                            t.HasCheckConstraint("CK_TenantApprovalRequest_Status", "\"Status\" IN ('Pending', 'Approved', 'Rejected', 'Withdrawn')");
+                        });
+                });
+
             modelBuilder.Entity("SmartSociety.Domain.Societies.Building", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1551,10 +1821,19 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         .HasColumnType("int")
                         .HasComputedColumnSql("DATALENGTH([Name])", true);
 
+                    b.Property<string>("Prefix")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<Guid>("SocietyId")
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("SocietyId", "Prefix")
+                        .IsUnique();
 
                     b.HasIndex("SocietyId", "Name", "NameByteLength")
                         .IsUnique();
@@ -1619,7 +1898,7 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         {
                             t.HasCheckConstraint("CK_Flat_Area", "\"Area\" > 0");
 
-                            t.HasCheckConstraint("CK_Flat_OccupancyStatus", "\"OccupancyStatus\" IN ('Vacant', 'OwnerOccupied', 'TenantOccupied') AND DATALENGTH(\"OccupancyStatus\") = DATALENGTH(RTRIM(\"OccupancyStatus\"))");
+                            t.HasCheckConstraint("CK_Flat_OccupancyStatus", "\"OccupancyStatus\" IN ('Vacant', 'OccupiedOwner', 'OccupiedTenant', 'OwnerOccupied', 'TenantOccupied', 'Unsold', 'SocietyOwned') AND DATALENGTH(\"OccupancyStatus\") = DATALENGTH(RTRIM(\"OccupancyStatus\"))");
 
                             t.HasCheckConstraint("CK_Flat_ParkingCount", "\"ParkingCount\" >= 0");
 
@@ -1731,12 +2010,27 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         .HasColumnType("nvarchar(max)")
                         .UseCollation("Latin1_General_100_BIN2");
 
+                    b.Property<string>("Prefix")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("PrefixNormalized")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)")
                         .UseCollation("Latin1_General_100_BIN2");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PrefixNormalized")
+                        .IsUnique();
 
                     b.ToTable("Societies", "dbo");
                 });
@@ -1825,12 +2119,21 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         .HasColumnType("int")
                         .HasComputedColumnSql("DATALENGTH([Name])", true);
 
+                    b.Property<string>("Prefix")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<Guid>("SocietyId")
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
 
                     b.HasIndex("SocietyId");
+
+                    b.HasIndex("BuildingId", "Prefix")
+                        .IsUnique();
 
                     b.HasIndex("BuildingId", "SocietyId");
 
@@ -2028,6 +2331,11 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("SmartSociety.Domain.Residents.HouseholdAssignment", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientAssignmentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("SmartSociety.Domain.Billing.BillingCycle", null)
                         .WithMany()
                         .HasForeignKey("CycleId", "SocietyId")
@@ -2041,6 +2349,12 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         .HasPrincipalKey("Id", "SocietyId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("SmartSociety.Domain.Residents.Resident", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientPersonProfileId", "SocietyId")
+                        .HasPrincipalKey("Id", "SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SmartSociety.Domain.Billing.InvoiceLine", b =>
@@ -2119,6 +2433,20 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
                         .WithMany()
                         .HasForeignKey("UploadedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartSociety.Domain.Identity.AccountCredentialState", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("LastResetBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithOne()
+                        .HasForeignKey("SmartSociety.Domain.Identity.AccountCredentialState", "UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -2325,6 +2653,67 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SmartSociety.Domain.Residents.HouseholdAssignment", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("EndedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartSociety.Domain.Societies.Society", null)
+                        .WithMany()
+                        .HasForeignKey("SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSociety.Domain.Societies.Flat", null)
+                        .WithMany()
+                        .HasForeignKey("FlatId", "SocietyId")
+                        .HasPrincipalKey("Id", "SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSociety.Domain.Residents.Resident", null)
+                        .WithMany()
+                        .HasForeignKey("PersonProfileId", "SocietyId")
+                        .HasPrincipalKey("Id", "SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartSociety.Domain.Residents.LegacyAssignmentReconciliation", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("ResolvedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartSociety.Domain.Societies.Society", null)
+                        .WithMany()
+                        .HasForeignKey("SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSociety.Domain.Societies.Flat", null)
+                        .WithMany()
+                        .HasForeignKey("FlatId", "SocietyId")
+                        .HasPrincipalKey("Id", "SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SmartSociety.Domain.Residents.Occupancy", b =>
                 {
                     b.HasOne("SmartSociety.Domain.Societies.Flat", null)
@@ -2371,6 +2760,45 @@ namespace SmartSociety.Infrastructure.Persistence.Migrations.SqlServer
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("SmartSociety.Domain.Residents.TenantApprovalRequest", b =>
+                {
+                    b.HasOne("SmartSociety.Domain.Residents.HouseholdAssignment", null)
+                        .WithMany()
+                        .HasForeignKey("AssignmentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("ReviewedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartSociety.Domain.Societies.Society", null)
+                        .WithMany()
+                        .HasForeignKey("SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("SubmittedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSociety.Domain.Societies.Flat", null)
+                        .WithMany()
+                        .HasForeignKey("FlatId", "SocietyId")
+                        .HasPrincipalKey("Id", "SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSociety.Domain.Residents.Resident", null)
+                        .WithMany()
+                        .HasForeignKey("PersonProfileId", "SocietyId")
+                        .HasPrincipalKey("Id", "SocietyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SmartSociety.Domain.Societies.Building", b =>

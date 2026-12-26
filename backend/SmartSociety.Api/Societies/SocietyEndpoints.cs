@@ -75,6 +75,8 @@ public static class SocietyEndpoints
                     new AccessAuditMetadata("Read", SocietyManagementPolicy.Flat));
                 group.MapPatch("/{flatId:guid}", UpdateFlat).WithMetadata(
                     new AccessAuditMetadata("Update", SocietyManagementPolicy.Flat));
+                group.MapPatch("/{flatId:guid}/status", UpdateFlatStatus).WithMetadata(
+                    new AccessAuditMetadata("ChangeUnitStatus", SocietyManagementPolicy.Flat));
             });
         societies.MapGet("/{societyId:guid}/my-flats", ListMyFlats)
             .WithMetadata(new AccessAuditMetadata("Read", BillingResourcePolicy.MyFlat));
@@ -84,6 +86,8 @@ public static class SocietyEndpoints
             new AccessAuditMetadata("Read", SocietyManagementPolicy.Membership));
         memberships.MapPost("", AssignMembership).WithMetadata(
             new AccessAuditMetadata("Create", SocietyManagementPolicy.Membership));
+        memberships.MapPatch("/{membershipId:guid}", UpdateMembership).WithMetadata(
+            new AccessAuditMetadata("Update", SocietyManagementPolicy.Membership));
 
         var permissions = societies.MapGroup("/{societyId:guid}/permissions");
         permissions.MapGet("", ListPermissions).WithMetadata(
@@ -130,16 +134,17 @@ public static class SocietyEndpoints
             DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(5.5)).DateTime);
         var items = await (
             from resident in db.Residents.AsNoTracking()
-            join ownership in db.Ownerships.AsNoTracking()
-                on resident.Id equals ownership.ResidentId
+            join assignment in db.HouseholdAssignments.AsNoTracking()
+                on resident.Id equals assignment.PersonProfileId
             join flat in db.Flats.AsNoTracking()
-                on ownership.FlatId equals flat.Id
+                on assignment.FlatId equals flat.Id
             where resident.SocietyId == societyId &&
                 resident.UserId == actorId &&
                 resident.Status == ResidentStatus.Active &&
-                ownership.SocietyId == societyId &&
-                ownership.EffectiveFrom <= today &&
-                (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= today) &&
+                assignment.SocietyId == societyId &&
+                assignment.AccountId == actorId &&
+                assignment.EffectiveFrom <= today &&
+                (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= today) &&
                 flat.SocietyId == societyId
             orderby flat.Identifier, flat.Id
             select new
@@ -149,8 +154,8 @@ public static class SocietyEndpoints
                 flat.Type,
                 flat.Area,
                 OccupancyStatus = flat.OccupancyStatus.ToString(),
-                OwnershipFrom = ownership.EffectiveFrom,
-                OwnershipUntil = ownership.EffectiveUntil
+                OwnershipFrom = assignment.EffectiveFrom,
+                OwnershipUntil = assignment.EffectiveUntil
             }).Distinct().ToListAsync(cancellationToken);
 
         await AccessAudit.RecordAsync(
@@ -216,7 +221,7 @@ public static class SocietyEndpoints
         var items = eligible
             .Skip((int)Math.Min(offset, int.MaxValue))
             .Take(currentPageSize)
-            .Select(item => new UserOptionRecord(item.Id, item.Email ?? item.UserName!))
+            .Select(item => new UserOptionRecord(item.Id, item.UserName!, item.Email))
             .ToList();
         await AccessAudit.RecordAsync(
             context, actorId, "List", SocietyManagementPolicy.Membership,
@@ -334,8 +339,8 @@ public static class SocietyEndpoints
                 context.TraceIdentifier,
                 societyId,
                 new SocietyUserCreation(
+                    request.Username,
                     request.Email,
-                    request.Password,
                     request.Role,
                     request.EffectiveFrom,
                     request.EffectiveUntil),
@@ -463,6 +468,58 @@ public static class SocietyEndpoints
         }
     }
 
+    private static async Task<IResult> UpdateFlatStatus(
+        Guid societyId,
+        Guid flatId,
+        FlatStatusRequest request,
+        HttpContext context,
+        SocietyAuthorization authorization,
+        ISocietyService service,
+        CancellationToken cancellationToken)
+    {
+        if (!await Authorize(
+                context,
+                societyId,
+                SocietyManagementPolicy.Flat,
+                "Update",
+                authorization,
+                cancellationToken,
+                flatId))
+        {
+            return await Denied(
+                context,
+                ActorId(context),
+                "ChangeUnitStatus",
+                SocietyManagementPolicy.Flat,
+                societyId,
+                flatId);
+        }
+        try
+        {
+            var flat = await service.UpdateFlatStatusAsync(
+                ActorId(context),
+                context.TraceIdentifier,
+                societyId,
+                flatId,
+                request.Status,
+                request.Reason,
+                cancellationToken);
+            AccessAudit.MarkRecorded(context);
+            return Results.Ok(flat);
+        }
+        catch (SocietyValidationException exception)
+        {
+            return await Invalid(
+                context,
+                ActorId(context),
+                "ChangeUnitStatus",
+                SocietyManagementPolicy.Flat,
+                exception.Message,
+                societyId,
+                flatId);
+        }
+    }
+
     private static Task<IResult> ListMemberships(
         Guid societyId, int? page, int? pageSize, HttpContext context,
         SocietyAuthorization authorization, ISocietyService service, CancellationToken cancellationToken) =>
@@ -491,6 +548,59 @@ public static class SocietyEndpoints
         {
             return await Invalid(context, ActorId(context), action, SocietyManagementPolicy.Membership,
                 exception.Message, societyId);
+        }
+    }
+
+    private static async Task<IResult> UpdateMembership(
+        Guid societyId,
+        Guid membershipId,
+        MembershipUpdateRequest request,
+        HttpContext context,
+        SocietyAuthorization authorization,
+        ISocietyService service,
+        CancellationToken cancellationToken)
+    {
+        if (!await Authorize(
+                context,
+                societyId,
+                SocietyManagementPolicy.Membership,
+                "Update",
+                authorization,
+                cancellationToken,
+                membershipId))
+        {
+            return await Denied(
+                context,
+                ActorId(context),
+                "Update",
+                SocietyManagementPolicy.Membership,
+                societyId,
+                membershipId);
+        }
+        try
+        {
+            var result = await service.UpdateMembershipAsync(
+                ActorId(context),
+                context.TraceIdentifier,
+                societyId,
+                membershipId,
+                request.Role,
+                request.EffectiveFrom,
+                request.EffectiveUntil,
+                cancellationToken);
+            AccessAudit.MarkRecorded(context);
+            return Results.Ok(result);
+        }
+        catch (SocietyValidationException exception)
+        {
+            return await Invalid(
+                context,
+                ActorId(context),
+                "Update",
+                SocietyManagementPolicy.Membership,
+                exception.Message,
+                societyId,
+                membershipId);
         }
     }
 
@@ -596,15 +706,18 @@ public sealed record FloorRequest(Guid WingId, string Name);
 public sealed record FlatRequest(
     Guid FloorId, string Identifier, string Type, decimal Area, int ParkingCount, bool UsesSharedParking,
     string OccupancyStatus);
+public sealed record FlatStatusRequest(string Status, string Reason);
 public sealed record MembershipRequest(
     string UserId, string Role, CivilDate EffectiveFrom, CivilDate? EffectiveUntil);
+public sealed record MembershipUpdateRequest(
+    string Role, CivilDate EffectiveFrom, CivilDate? EffectiveUntil);
 public sealed record PermissionRequest(IReadOnlyList<PermissionRecord> Items);
 public sealed record InitialAdministratorRequest(string Email, string Password);
 public sealed record CreateSocietyUserRequest(
-    string Email,
-    string Password,
+    string Username,
+    string? Email,
     string Role,
     CivilDate EffectiveFrom,
     CivilDate? EffectiveUntil);
 
-public sealed record UserOptionRecord(string Id, string Email);
+public sealed record UserOptionRecord(string Id, string Username, string? Email = null);

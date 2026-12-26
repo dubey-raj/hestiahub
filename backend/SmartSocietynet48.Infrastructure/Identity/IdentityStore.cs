@@ -11,7 +11,7 @@ using SmartSocietynet48.Infrastructure.Persistence;
 
 namespace SmartSocietynet48.Infrastructure.Identity
 {
-    public sealed class IdentityStore : IIdentityStore
+    public sealed class IdentityStore : IIdentityStore, IAccountCredentialStore
     {
         private static readonly RandomNumberGenerator Random = RandomNumberGenerator.Create();
         private readonly DatabaseScope _database;
@@ -27,7 +27,7 @@ namespace SmartSocietynet48.Infrastructure.Identity
             if (!Guid.TryParse(userId, out var id))
                 return null;
             var row = await _database.QuerySingleOrDefaultAsync<UserRow>(
-                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""Email"", ""EmailConfirmed"", ""LockoutEnabled"", ""LockoutEnd"",
+                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""UserName"", ""Email"", ""EmailConfirmed"", ""LockoutEnabled"", ""LockoutEnd"",
                   ""PasswordHash""
                   FROM ""AspNetUsers"" WHERE ""Id"" = @UserId",
                 new { UserId = id }, cancellationToken);
@@ -38,11 +38,24 @@ namespace SmartSocietynet48.Infrastructure.Identity
             string normalizedEmail, CancellationToken cancellationToken)
         {
             var row = await _database.QuerySingleOrDefaultAsync<UserRow>(
-                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""Email"", ""EmailConfirmed"", ""LockoutEnabled"", ""LockoutEnd"",
+                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""UserName"", ""Email"", ""EmailConfirmed"", ""LockoutEnabled"", ""LockoutEnd"",
                   ""PasswordHash""
                   FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @NormalizedEmail
                     AND DATALENGTH(""NormalizedEmail"") = DATALENGTH(@NormalizedEmail)",
                 new { NormalizedEmail = Normalize(normalizedEmail) }, cancellationToken);
+            return await ToAccountAsync(row, cancellationToken);
+        }
+
+        public async Task<IdentityAccount> FindByNormalizedUsernameAsync(
+            string normalizedUsername, CancellationToken cancellationToken)
+        {
+            var row = await _database.QuerySingleOrDefaultAsync<UserRow>(
+                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""UserName"", ""Email"",
+                  ""EmailConfirmed"", ""LockoutEnabled"", ""LockoutEnd"", ""PasswordHash""
+                  FROM ""AspNetUsers"" WHERE ""NormalizedUserName"" = @NormalizedUserName
+                    AND DATALENGTH(""NormalizedUserName"") = DATALENGTH(@NormalizedUserName)",
+                new { NormalizedUserName = Normalize(normalizedUsername) },
+                cancellationToken);
             return await ToAccountAsync(row, cancellationToken);
         }
 
@@ -84,13 +97,14 @@ namespace SmartSocietynet48.Infrastructure.Identity
         }
 
         public async Task<UserPasswordRecord> GetPasswordRecordAsync(
-            string normalizedEmail, CancellationToken cancellationToken)
+            string normalizedUsername, CancellationToken cancellationToken)
         {
             return await _database.QuerySingleOrDefaultAsync<UserPasswordRecord>(
-                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""Email"", ""PasswordHash"", ""LockoutEnabled"", ""LockoutEnd""
-                  FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @Email
-                    AND DATALENGTH(""NormalizedEmail"") = DATALENGTH(@Email)",
-                new { Email = Normalize(normalizedEmail) }, cancellationToken);
+                @"SELECT LOWER(CONVERT(nvarchar(36), ""Id"")) AS ""Id"", ""UserName"", ""Email"",
+                  ""PasswordHash"", ""LockoutEnabled"", ""LockoutEnd""
+                  FROM ""AspNetUsers"" WHERE ""NormalizedUserName"" = @Username
+                    AND DATALENGTH(""NormalizedUserName"") = DATALENGTH(@Username)",
+                new { Username = Normalize(normalizedUsername) }, cancellationToken);
         }
 
         public async Task RecordFailedPasswordAsync(
@@ -138,16 +152,20 @@ namespace SmartSocietynet48.Infrastructure.Identity
         {
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
-            if (string.IsNullOrWhiteSpace(request.Email) ||
+            if (string.IsNullOrWhiteSpace(request.Username) ||
                 string.IsNullOrWhiteSpace(request.Password))
-                throw new ArgumentException("Email and password are required.", nameof(request));
+                throw new ArgumentException("Username and password are required.", nameof(request));
             string passwordError;
             if (!IdentityPasswordHasher.TryValidatePassword(
                     request.Password, out passwordError))
                 throw new ArgumentException(passwordError, "Password");
 
-            var email = request.Email.Trim();
-            var normalized = Normalize(email);
+            var username = request.Username.Trim();
+            var normalizedUsername = Normalize(username);
+            var email = string.IsNullOrWhiteSpace(request.Email)
+                ? null
+                : request.Email.Trim();
+            var normalizedEmail = email == null ? null : Normalize(email);
             var id = Guid.NewGuid();
             var stamp = Guid.NewGuid().ToString("N");
             var securityStamp = Guid.NewGuid().ToString("D");
@@ -159,14 +177,16 @@ namespace SmartSocietynet48.Infrastructure.Identity
                       (""Id"", ""AccessFailedCount"", ""ConcurrencyStamp"", ""Email"", ""EmailConfirmed"",
                        ""LockoutEnabled"", ""LockoutEnd"", ""NormalizedEmail"", ""NormalizedUserName"",
                        ""PasswordHash"", ""PhoneNumberConfirmed"", ""SecurityStamp"", ""TwoFactorEnabled"", ""UserName"")
-                      VALUES (@Id, 0, @Stamp, @Email, 0, 1, NULL, @Normalized, @Normalized,
-                              @PasswordHash, 0, @SecurityStamp, 0, @Email)",
+                      VALUES (@Id, 0, @Stamp, @Email, 0, 1, NULL, @NormalizedEmail, @NormalizedUsername,
+                              @PasswordHash, 0, @SecurityStamp, 0, @Username)",
                     new
                     {
                         Id = id,
                         Stamp = stamp,
                         Email = email,
-                        Normalized = normalized,
+                        NormalizedEmail = normalizedEmail,
+                        NormalizedUsername = normalizedUsername,
+                        Username = username,
                         PasswordHash = IdentityPasswordHasher.Hash(request.Password),
                         SecurityStamp = securityStamp
                     },
@@ -175,7 +195,8 @@ namespace SmartSocietynet48.Infrastructure.Identity
                     throw new InvalidOperationException("The identity account was not created.");
                 await AssignRolesCoreAsync(id, request.Roles ?? new List<string>(), cancellationToken);
                 await _database.CommitAsync(cancellationToken);
-                return new IdentityAccount(id.ToString("D"), email, false, true, false, request.Roles);
+                return new IdentityAccount(
+                    id.ToString("D"), username, email, false, true, false, request.Roles);
             }
             catch
             {
@@ -214,6 +235,145 @@ namespace SmartSocietynet48.Infrastructure.Identity
                     AND DATALENGTH(r.""Name"") = DATALENGTH(N'PlatformAdministrator')",
                 new { UserId = id }, cancellationToken);
             return role != 0;
+        }
+
+        public async Task<AccountCredentialStateRecord> FindAsync(
+            string userId, CancellationToken cancellationToken)
+        {
+            if (!Guid.TryParse(userId, out var id))
+                return null;
+            var row = await _database.QuerySingleOrDefaultAsync<CredentialStateRow>(
+                @"SELECT ""UserId"", ""MustChangePassword"", ""InitialPasswordIssuedAt"",
+                         ""PasswordChangedAt"", ""LastResetBy"", ""LastResetAt""
+                  FROM ""AccountCredentialStates"" WHERE ""UserId"" = @UserId",
+                new { UserId = id }, cancellationToken);
+            return row == null ? null : new AccountCredentialStateRecord(
+                row.UserId.ToString("D"),
+                row.MustChangePassword,
+                row.InitialPasswordIssuedAt,
+                row.PasswordChangedAt,
+                row.LastResetBy?.ToString("D"),
+                row.LastResetAt);
+        }
+
+        public async Task CreateAsync(
+            AccountCredentialStateRecord state, CancellationToken cancellationToken)
+        {
+            await _database.ExecuteAsync(
+                @"INSERT INTO ""AccountCredentialStates""
+                  (""UserId"", ""MustChangePassword"", ""InitialPasswordIssuedAt"",
+                   ""PasswordChangedAt"", ""LastResetBy"", ""LastResetAt"")
+                  VALUES (@UserId, @MustChangePassword, @InitialPasswordIssuedAt,
+                          @PasswordChangedAt, @LastResetBy, @LastResetAt)",
+                new
+                {
+                    UserId = Guid.Parse(state.UserId),
+                    state.MustChangePassword,
+                    state.InitialPasswordIssuedAt,
+                    state.PasswordChangedAt,
+                    LastResetBy = state.LastResetBy == null
+                        ? (Guid?)null
+                        : Guid.Parse(state.LastResetBy),
+                    state.LastResetAt
+                }, cancellationToken);
+        }
+
+        public async Task<bool> ChangePasswordAsync(
+            string username, string currentPassword, string newPassword,
+            DateTimeOffset changedAt, CancellationToken cancellationToken)
+        {
+            var record = await GetPasswordRecordAsync(username, cancellationToken);
+            if (record == null ||
+                !IdentityPasswordHasher.Verify(record.PasswordHash, currentPassword) ||
+                !IdentityPasswordHasher.TryValidatePassword(newPassword, out _))
+                return false;
+            var id = Guid.Parse(record.Id);
+            await _database.BeginAsync(cancellationToken);
+            try
+            {
+                await _database.ExecuteAsync(
+                    @"UPDATE ""AspNetUsers""
+                      SET ""PasswordHash"" = @PasswordHash,
+                          ""SecurityStamp"" = @SecurityStamp,
+                          ""ConcurrencyStamp"" = @ConcurrencyStamp
+                      WHERE ""Id"" = @UserId",
+                    new
+                    {
+                        UserId = id,
+                        PasswordHash = IdentityPasswordHasher.Hash(newPassword),
+                        SecurityStamp = Guid.NewGuid().ToString("D"),
+                        ConcurrencyStamp = Guid.NewGuid().ToString("N")
+                    }, cancellationToken);
+                await _database.ExecuteAsync(
+                    @"UPDATE ""AccountCredentialStates""
+                      SET ""MustChangePassword"" = 0, ""PasswordChangedAt"" = @ChangedAt
+                      WHERE ""UserId"" = @UserId",
+                    new { UserId = id, ChangedAt = changedAt }, cancellationToken);
+                await _database.ExecuteAsync(
+                    @"UPDATE ""RefreshSessions"" SET ""RevokedAt"" = @ChangedAt
+                      WHERE ""UserId"" = @UserId AND ""RevokedAt"" IS NULL",
+                    new { UserId = id, ChangedAt = changedAt }, cancellationToken);
+                await _database.CommitAsync(cancellationToken);
+                return true;
+            }
+            catch
+            {
+                await _database.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        }
+
+        public async Task<string> ResetPasswordAsync(
+            string userId, string actorId, string temporaryPassword,
+            DateTimeOffset resetAt, CancellationToken cancellationToken)
+        {
+            var id = Guid.Parse(userId);
+            var actor = Guid.Parse(actorId);
+            if (!IdentityPasswordHasher.TryValidatePassword(
+                    temporaryPassword, out var passwordError))
+                throw new ArgumentException(passwordError, "temporaryPassword");
+            await _database.BeginAsync(cancellationToken);
+            try
+            {
+                var updated = await _database.ExecuteAsync(
+                    @"UPDATE ""AspNetUsers""
+                      SET ""PasswordHash"" = @PasswordHash,
+                          ""SecurityStamp"" = @SecurityStamp,
+                          ""ConcurrencyStamp"" = @ConcurrencyStamp
+                      WHERE ""Id"" = @UserId",
+                    new
+                    {
+                        UserId = id,
+                        PasswordHash = IdentityPasswordHasher.Hash(temporaryPassword),
+                        SecurityStamp = Guid.NewGuid().ToString("D"),
+                        ConcurrencyStamp = Guid.NewGuid().ToString("N")
+                    }, cancellationToken);
+                if (updated != 1)
+                    throw new InvalidOperationException("The user account does not exist.");
+                await _database.ExecuteAsync(
+                    @"MERGE ""AccountCredentialStates"" WITH (HOLDLOCK) AS ""target""
+                      USING (SELECT @UserId AS ""UserId"") AS ""source""
+                      ON ""target"".""UserId"" = ""source"".""UserId""
+                      WHEN MATCHED THEN UPDATE SET
+                        ""MustChangePassword"" = 1, ""LastResetBy"" = @ActorId, ""LastResetAt"" = @ResetAt
+                      WHEN NOT MATCHED THEN INSERT
+                        (""UserId"", ""MustChangePassword"", ""InitialPasswordIssuedAt"",
+                         ""PasswordChangedAt"", ""LastResetBy"", ""LastResetAt"")
+                        VALUES (@UserId, 1, @ResetAt, NULL, @ActorId, @ResetAt);",
+                    new { UserId = id, ActorId = actor, ResetAt = resetAt },
+                    cancellationToken);
+                await _database.ExecuteAsync(
+                    @"UPDATE ""RefreshSessions"" SET ""RevokedAt"" = @ResetAt
+                      WHERE ""UserId"" = @UserId AND ""RevokedAt"" IS NULL",
+                    new { UserId = id, ResetAt = resetAt }, cancellationToken);
+                await _database.CommitAsync(cancellationToken);
+                return temporaryPassword;
+            }
+            catch
+            {
+                await _database.RollbackAsync(CancellationToken.None);
+                throw;
+            }
         }
 
         private async Task AssignRolesCoreAsync(
@@ -262,7 +422,8 @@ namespace SmartSocietynet48.Infrastructure.Identity
             var locked = row.LockoutEnabled &&
                 row.LockoutEnd.HasValue && row.LockoutEnd.Value > DateTimeOffset.UtcNow;
             return new IdentityAccount(
-                row.Id, row.Email, row.EmailConfirmed, row.LockoutEnabled, locked, roles);
+                row.Id, row.UserName, row.Email,
+                row.EmailConfirmed, row.LockoutEnabled, locked, roles);
         }
 
         public static string Normalize(string value)
@@ -273,6 +434,7 @@ namespace SmartSocietynet48.Infrastructure.Identity
         private sealed class UserRow
         {
             public string Id { get; set; }
+            public string UserName { get; set; }
             public string Email { get; set; }
             public bool EmailConfirmed { get; set; }
             public bool LockoutEnabled { get; set; }
@@ -289,10 +451,21 @@ namespace SmartSocietynet48.Infrastructure.Identity
         public sealed class UserPasswordRecord
         {
             public string Id { get; set; }
+            public string UserName { get; set; }
             public string Email { get; set; }
             public string PasswordHash { get; set; }
             public bool LockoutEnabled { get; set; }
             public DateTimeOffset? LockoutEnd { get; set; }
+        }
+
+        private sealed class CredentialStateRow
+        {
+            public Guid UserId { get; set; }
+            public bool MustChangePassword { get; set; }
+            public DateTimeOffset InitialPasswordIssuedAt { get; set; }
+            public DateTimeOffset? PasswordChangedAt { get; set; }
+            public Guid? LastResetBy { get; set; }
+            public DateTimeOffset? LastResetAt { get; set; }
         }
     }
 

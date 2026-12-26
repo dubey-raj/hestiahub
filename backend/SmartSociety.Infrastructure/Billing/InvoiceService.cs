@@ -123,31 +123,7 @@ public sealed class InvoiceService(
             .SingleAsync(cancellationToken);
         var society = await db.Societies.AsNoTracking().Where(item => item.Id == societyId)
             .Select(item => new { item.Name, item.Address }).SingleAsync(cancellationToken);
-        var ownerNames = await (
-            from ownership in db.Ownerships.AsNoTracking()
-            join resident in db.Residents.AsNoTracking()
-                on new { ownership.ResidentId, ownership.SocietyId }
-                equals new { ResidentId = resident.Id, resident.SocietyId }
-            where ownership.SocietyId == societyId && ownership.FlatId == invoice.FlatId &&
-                ownership.EffectiveFrom <= invoice.IssueDate &&
-                (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= invoice.IssueDate)
-            orderby resident.FullName
-            select resident.FullName).ToListAsync(cancellationToken);
-        if (ownerNames.Count == 0)
-        {
-            var today = IndiaToday();
-            ownerNames = await (
-                from ownership in db.Ownerships.AsNoTracking()
-                join resident in db.Residents.AsNoTracking()
-                    on new { ownership.ResidentId, ownership.SocietyId }
-                    equals new { ResidentId = resident.Id, resident.SocietyId }
-                where ownership.SocietyId == societyId && ownership.FlatId == invoice.FlatId &&
-                    ownership.EffectiveFrom <= today &&
-                    (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= today) &&
-                    resident.Status == ResidentStatus.Active
-                orderby resident.FullName
-                select resident.FullName).ToListAsync(cancellationToken);
-        }
+        var ownerNames = new List<string> { invoice.RecipientName };
         var lines = await db.InvoiceLines.AsNoTracking()
             .Where(item => item.InvoiceId == invoice.Id && item.SocietyId == societyId)
             .OrderBy(item => item.Category).ThenBy(item => item.Id)
@@ -216,10 +192,13 @@ public sealed class InvoiceService(
                 .Select(item => item.Id).SingleOrDefaultAsync(cancellationToken);
             if (residentId == Guid.Empty)
                 return new CollectionPage<InvoiceSummary>([], filter.Page, filter.PageSize, 0);
-            query = query.Where(item => db.Ownerships.Any(ownership =>
-                ownership.SocietyId == societyId && ownership.FlatId == item.invoice.FlatId &&
-                ownership.ResidentId == residentId && ownership.EffectiveFrom <= item.invoice.IssueDate &&
-                (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= item.invoice.IssueDate)));
+            query = query.Where(item => db.HouseholdAssignments.Any(assignment =>
+                assignment.SocietyId == societyId &&
+                assignment.FlatId == item.invoice.FlatId &&
+                assignment.PersonProfileId == residentId &&
+                assignment.EffectiveFrom <= item.invoice.IssueDate &&
+                (assignment.EffectiveUntil == null ||
+                    assignment.EffectiveUntil >= item.invoice.IssueDate)));
         }
         var total = await query.CountAsync(cancellationToken);
         var source = await query.OrderByDescending(item => item.invoice.IssueDate)
@@ -297,12 +276,47 @@ public sealed class InvoiceService(
                     flatId, flat.Identifier, "Failed", "No approved charge rules cover the cycle.", null));
                 continue;
             }
+            var societyName = await db.Societies.AsNoTracking()
+                .Where(item => item.Id == societyId)
+                .Select(item => item.Name)
+                .SingleAsync(cancellationToken);
+            var activeAssignment = await (
+                from assignment in db.HouseholdAssignments.AsNoTracking()
+                join resident in db.Residents.AsNoTracking()
+                    on new { assignment.PersonProfileId, assignment.SocietyId }
+                    equals new { PersonProfileId = resident.Id, resident.SocietyId }
+                where assignment.SocietyId == societyId &&
+                    assignment.FlatId == flatId &&
+                    assignment.EffectiveFrom <= today &&
+                    (assignment.EffectiveUntil == null ||
+                        assignment.EffectiveUntil >= today)
+                select new
+                {
+                    AssignmentId = assignment.Id,
+                    ResidentId = resident.Id,
+                    resident.FullName
+                })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (workflows.RequiresPrimaryResident(flat) &&
+                activeAssignment is null)
+            {
+                audit.Stage(AuditFailure(actorId, traceId, societyId, "HouseholdAssignment", flatId));
+                results.Add(new InvoiceGenerationItem(
+                    flatId, flat.Identifier, "Failed",
+                    "The occupied flat has no active primary resident.", null));
+                continue;
+            }
             var invoice = new Invoice
             {
                 Id = Guid.NewGuid(), SocietyId = societyId, FlatId = flatId, CycleId = cycleId,
                 IssueDate = today, DueDate = cycle.DueDate, Status = InvoiceStatus.Issued,
                 Currency = "INR", InvoiceGroup = invoiceGroup,
-                CreatedAt = clock.UtcNow, CreatedBy = actorId
+                CreatedAt = clock.UtcNow, CreatedBy = actorId,
+                RecipientType = workflows.RecipientType(flat),
+                RecipientName = activeAssignment?.FullName ?? societyName,
+                RecipientPersonProfileId = activeAssignment?.ResidentId,
+                RecipientAssignmentId = activeAssignment?.AssignmentId,
+                RecipientResolvedAt = clock.UtcNow
             };
             var lines = new List<InvoiceLine>();
             foreach (var rule in applicable)
@@ -382,11 +396,11 @@ public sealed class InvoiceService(
             .ToListAsync(cancellationToken);
         var flat = await db.Flats.AsNoTracking().SingleAsync(
             item => item.Id == flatId && item.SocietyId == societyId, cancellationToken);
-        var occupancies = await db.Occupancies.AsNoTracking()
+        var occupancies = await db.HouseholdAssignments.AsNoTracking()
             .Where(item => item.SocietyId == societyId && item.FlatId == flatId &&
-                item.MoveInDate <= cycle.EndDate &&
-                (item.MoveOutDate == null || item.MoveOutDate >= cycle.StartDate))
-            .Select(item => item.OccupantType)
+                item.EffectiveFrom <= cycle.EndDate &&
+                (item.EffectiveUntil == null || item.EffectiveUntil >= cycle.StartDate))
+            .Select(item => item.Kind == AssignmentKind.Owner ? "Owner" : "Tenant")
             .ToListAsync(cancellationToken);
 
         return workflows.ApplicableRules(
@@ -407,19 +421,21 @@ public sealed class InvoiceService(
     private async Task<decimal> ResidentCountAsync(
         Guid societyId, Guid flatId, BillingCycle cycle, CancellationToken cancellationToken)
     {
-        var occupancyResidents = await db.Occupancies.AsNoTracking()
-            .Where(item => item.SocietyId == societyId && item.FlatId == flatId &&
-                item.MoveInDate <= cycle.EndDate &&
-                (item.MoveOutDate == null || item.MoveOutDate >= cycle.StartDate))
-            .Select(item => item.ResidentId)
-            .ToListAsync(cancellationToken);
-        var ownershipResidents = await db.Ownerships.AsNoTracking()
+        var assignment = await db.HouseholdAssignments.AsNoTracking()
             .Where(item => item.SocietyId == societyId && item.FlatId == flatId &&
                 item.EffectiveFrom <= cycle.EndDate &&
                 (item.EffectiveUntil == null || item.EffectiveUntil >= cycle.StartDate))
-            .Select(item => item.ResidentId)
-            .ToListAsync(cancellationToken);
-        return occupancyResidents.Concat(ownershipResidents).Distinct().Count();
+            .Select(item => item.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (assignment == Guid.Empty)
+            return 0;
+        var members = await db.FamilyMembers.AsNoTracking()
+            .Where(item => item.SocietyId == societyId &&
+                item.HouseholdAssignmentId == assignment &&
+                item.EffectiveFrom <= cycle.EndDate &&
+                (item.EffectiveUntil == null || item.EffectiveUntil >= cycle.StartDate))
+            .CountAsync(cancellationToken);
+        return 1 + members;
     }
 
     private async Task<decimal> OriginalOutstandingAsync(

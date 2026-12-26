@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace SmartSociety.Api.Logging;
 
@@ -54,8 +55,12 @@ public sealed class PrivacySafeLoggerProvider(bool includeDetails = false) : ILo
                 name.All(character => char.IsAsciiLetterOrDigit(character) ||
                     character is '.' or '_' or '-')
                 ? name : null;
-            var message = includeDetails ? formatter(state, exception) : null;
-            var exceptionDetail = includeDetails ? exception?.ToString() : null;
+            var message = includeDetails
+                ? RedactCredentials(formatter(state, exception))
+                : null;
+            var exceptionDetail = includeDetails
+                ? RedactCredentials(exception?.ToString())
+                : null;
             var entry = new
             {
                 timestamp = DateTimeOffset.UtcNow,
@@ -76,6 +81,16 @@ public sealed class PrivacySafeLoggerProvider(bool includeDetails = false) : ILo
                 statusCode
             };
             Console.Error.WriteLine(JsonSerializer.Serialize(entry));
+        }
+
+        private static string? RedactCredentials(string? value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return value;
+            return Regex.Replace(
+                value,
+                @"(?i)(password|temporaryPassword|passwordHash)(\s*[""']?\s*[:=]\s*[""']?)[^\s,;&}]+",
+                "$1$2[REDACTED]");
         }
     }
 }

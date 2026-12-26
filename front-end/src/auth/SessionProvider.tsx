@@ -7,6 +7,8 @@ export type Session = {
   accessToken: string
   expiresAt: number
   sessionId: string
+  username: string
+  displayName: string
   isPlatformAdmin: boolean
   societyRoles: SocietyRoles
 }
@@ -15,7 +17,12 @@ type SessionContextValue = {
   status: 'loading' | 'signed-out' | 'signed-in' | 'error' | 'changed'
   session: Session | null
   error: string | null
-  signIn: (email: string, password: string) => Promise<void>
+  signIn: (username: string, password: string) => Promise<string | null>
+  changePassword: (
+    username: string,
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<void>
   signOut: () => Promise<void>
   retry: () => void
   dismissChangedSession: () => void
@@ -125,7 +132,21 @@ function parseSession(value: unknown): Session {
   }
   const societyRoles = parseSocietyRoles('society_roles' in payload ? payload.society_roles : undefined)
   const isPlatformAdmin = 'platform_admin' in payload && payload.platform_admin === 'true'
-  return { accessToken: value.accessToken, expiresAt, sessionId: payload.sid, isPlatformAdmin, societyRoles }
+  const username = 'username' in payload && typeof payload.username === 'string'
+    ? payload.username
+    : 'User'
+  const displayName = 'display_name' in payload && typeof payload.display_name === 'string'
+    ? payload.display_name
+    : username
+  return {
+    accessToken: value.accessToken,
+    expiresAt,
+    sessionId: payload.sid,
+    username,
+    displayName,
+    isPlatformAdmin,
+    societyRoles,
+  }
 }
 
 async function csrfToken(accessToken?: string): Promise<string> {
@@ -224,19 +245,52 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [session])
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    const signedIn = await withSessionLock(async () => {
+  const signIn = useCallback(async (username: string, password: string) => {
+    const result = await withSessionLock(async () => {
       const token = await csrfToken()
       const response = await apiRequest('/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ username, password }),
       })
-      return parseSession(await response.json())
+      const body: unknown = await response.json()
+      if (
+        typeof body === 'object' &&
+        body !== null &&
+        'passwordChangeRequired' in body &&
+        body.passwordChangeRequired === true &&
+        'username' in body &&
+        typeof body.username === 'string'
+      ) {
+        return { requiredUsername: body.username }
+      }
+      return { session: parseSession(body) }
     })
-    setSession(signedIn)
+    if ('requiredUsername' in result) {
+      setSession(null)
+      setStatus('signed-out')
+      return result.requiredUsername
+    }
+    setSession(result.session)
     setError(null)
     setStatus('signed-in')
+    return null
+  }, [])
+
+  const changePassword = useCallback(async (
+    username: string,
+    currentPassword: string,
+    newPassword: string,
+  ) => {
+    const token = await csrfToken()
+    await apiRequest('/auth/password/change', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+      body: JSON.stringify({ username, currentPassword, newPassword }),
+    })
+    setSession(null)
+    setError(null)
+    setStatus('signed-out')
   }, [])
 
   const signOut = useCallback(async () => {
@@ -268,8 +322,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setError(null)
     setStatus('signed-out')
   }, [])
-  const value = useMemo(() => ({ status, session, error, signIn, signOut, retry, dismissChangedSession }),
-    [status, session, error, signIn, signOut, retry, dismissChangedSession])
+  const value = useMemo(
+    () => ({
+      status,
+      session,
+      error,
+      signIn,
+      changePassword,
+      signOut,
+      retry,
+      dismissChangedSession,
+    }),
+    [
+      status,
+      session,
+      error,
+      signIn,
+      changePassword,
+      signOut,
+      retry,
+      dismissChangedSession,
+    ],
+  )
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
 

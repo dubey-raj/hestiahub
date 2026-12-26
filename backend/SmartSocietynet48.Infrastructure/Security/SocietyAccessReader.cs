@@ -21,6 +21,7 @@ namespace SmartSocietynet48.Infrastructure.Security
                 "SocietyProfile", "Building", "Wing", "Floor", "Flat",
                 "SocietyMembership", "RolePermission", "Resident", "FamilyMember",
                 "Ownership", "Occupancy", "DirectoryVisibility", "Document",
+                "HouseholdAssignment", "HouseholdMember", "TenantApprovalRequest",
                 "ChargeRule", "BillingCycle", "Invoice", "InvoicePaymentRequest",
                 "Payment", "FlatBalance", "FinancialAdjustment", "Notification",
                 "NotificationDeliveryFailure", "Dashboard", "Report", "MyFlat",
@@ -88,6 +89,34 @@ namespace SmartSocietynet48.Infrastructure.Security
                     request.Resource,
                     request.Action
                 }, cancellationToken);
+            if (IsCanonicalResidentResource(request.Resource))
+            {
+                var grants = _workflows.DefaultSocietyPermissions()
+                    .Where(permission =>
+                        permission.Resource == request.Resource &&
+                        permission.Action == request.Action)
+                    .Select(permission => permission.Role)
+                    .ToArray();
+                var canonicalRows = await _database.QueryAsync<RoleWindowRow>(
+                    @"SELECT m.""SocietyId"", a.""Role"", a.""EffectiveFrom"", a.""EffectiveUntil""
+                      FROM ""SocietyMemberships"" m
+                      JOIN ""SocietyRoleAssignments"" a ON a.""MembershipId"" = m.""Id""
+                      WHERE m.""UserId"" = @UserId AND m.""SocietyId"" = @SocietyId
+                        AND m.""Status"" = 'Active'
+                        AND a.""Role"" <> 'PlatformAdministrator'",
+                    new { UserId = userGuid, request.SocietyId }, cancellationToken);
+                rows = rows.Concat(canonicalRows.Where(row =>
+                    grants.Contains(row.Role, StringComparer.Ordinal)))
+                    .GroupBy(row => new
+                    {
+                        row.SocietyId,
+                        row.Role,
+                        row.EffectiveFrom,
+                        row.EffectiveUntil
+                    })
+                    .Select(group => group.First())
+                    .ToList();
+            }
             return _workflows.ResolveEffectiveRoles(rows.Select(row =>
                 new SocietyRoleWindow(
                     row.SocietyId, row.Role,
@@ -125,6 +154,13 @@ namespace SmartSocietynet48.Infrastructure.Security
             return SupportedResources.Contains(resource);
         }
 
+        private static bool IsCanonicalResidentResource(string resource)
+        {
+            return resource == "HouseholdAssignment" ||
+                   resource == "HouseholdMember" ||
+                   resource == "TenantApprovalRequest";
+        }
+
         public async Task<bool> IsAllowedAsync(
             SocietyAuthorizationRequest request, string role, CancellationToken cancellationToken)
         {
@@ -156,6 +192,9 @@ namespace SmartSocietynet48.Infrastructure.Security
                 case "Occupancy":
                 case "DirectoryVisibility":
                 case "Document":
+                case "HouseholdAssignment":
+                case "HouseholdMember":
+                case "TenantApprovalRequest":
                     return await IsResidentResourceAllowedAsync(
                         request, role, cancellationToken);
                 default:
@@ -200,17 +239,32 @@ namespace SmartSocietynet48.Infrastructure.Security
             SocietyAuthorizationRequest request, string role,
             CancellationToken cancellationToken)
         {
+            if (request.Resource == "HouseholdMember" &&
+                request.Action != "Read")
+            {
+                if (role != SocietyRoleNames.FlatOwner)
+                    return false;
+                return await HasActiveAssignmentAsync(request, cancellationToken);
+            }
             if (role == SocietyRoleNames.SocietyAdministrator)
                 return true;
+            if (role == SocietyRoleNames.CommitteeMember)
+                return request.Resource == "TenantApprovalRequest" ||
+                    request.Resource == "HouseholdAssignment";
             if (request.Action == "Read" &&
                 role == SocietyRoleNames.Treasurer &&
                 (request.Resource == "Resident" ||
                  request.Resource == "Ownership" ||
                  request.Resource == "Occupancy"))
                 return true;
-            if (request.Action != "Read" ||
-                (role != SocietyRoleNames.FlatOwner &&
-                 role != SocietyRoleNames.Tenant))
+            if (request.Resource == "TenantApprovalRequest" &&
+                request.Action == "Create" &&
+                role == SocietyRoleNames.FlatOwner)
+                return true;
+            if ((role != SocietyRoleNames.FlatOwner &&
+                 role != SocietyRoleNames.Tenant) ||
+                (request.Action != "Read" &&
+                 request.Resource != "HouseholdMember"))
                 return false;
 
             var residentId = await _database.ExecuteScalarAsync<Guid?>(
@@ -238,28 +292,40 @@ namespace SmartSocietynet48.Infrastructure.Security
                         ResidentId = residentId.Value
                     }, cancellationToken) != 0;
             }
-            var owns = await _database.ExecuteScalarAsync<int>(
-                @"SELECT COUNT(*) FROM ""Ownerships""
-                  WHERE ""SocietyId"" = @SocietyId AND ""ResidentId"" = @ResidentId
-                    AND ""FlatId"" = @FlatId",
-                new
-                {
-                    request.SocietyId,
-                    ResidentId = residentId.Value,
-                    FlatId = request.ResourceId
-                }, cancellationToken);
-            if (owns != 0)
-                return true;
             return await _database.ExecuteScalarAsync<int>(
-                @"SELECT COUNT(*) FROM ""Occupancies""
-                  WHERE ""SocietyId"" = @SocietyId AND ""ResidentId"" = @ResidentId
-                    AND ""FlatId"" = @FlatId",
+                @"SELECT COUNT(*) FROM ""HouseholdAssignments""
+                  WHERE ""SocietyId"" = @SocietyId AND ""AccountId"" = @UserId
+                    AND ""FlatId"" = @FlatId AND ""EffectiveFrom"" <= @Today
+                    AND (""EffectiveUntil"" IS NULL OR ""EffectiveUntil"" >= @Today)",
                 new
                 {
                     request.SocietyId,
-                    ResidentId = residentId.Value,
-                    FlatId = request.ResourceId
+                    UserId = Guid.Parse(request.UserId),
+                    FlatId = request.ResourceId,
+                    Today = _workflows.Today
                 }, cancellationToken) != 0;
+        }
+
+        private async Task<bool> HasActiveAssignmentAsync(
+            SocietyAuthorizationRequest request,
+            CancellationToken cancellationToken)
+        {
+            var count = await _database.ExecuteScalarAsync<int>(
+                @"SELECT COUNT(*)
+                  FROM ""HouseholdAssignments""
+                  WHERE ""SocietyId"" = @SocietyId
+                    AND ""FlatId"" = @FlatId
+                    AND ""AccountId"" = @UserId
+                    AND ""EffectiveFrom"" <= @Today
+                    AND (""EffectiveUntil"" IS NULL OR ""EffectiveUntil"" >= @Today)",
+                new
+                {
+                    request.SocietyId,
+                    FlatId = request.ResourceId,
+                    UserId = Guid.Parse(request.UserId),
+                    Today = _workflows.Today.ToDateTime()
+                }, cancellationToken);
+            return count != 0;
         }
 
         private async Task<bool> IsBillingResourceAllowedAsync(
@@ -329,6 +395,7 @@ namespace SmartSocietynet48.Infrastructure.Security
                     default:
                         return false;
                 }
+
             }
 
             if (role != SocietyRoleNames.FlatOwner ||
@@ -379,7 +446,7 @@ namespace SmartSocietynet48.Infrastructure.Security
             }
             return await _database.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*) FROM ""Residents"" r
-                  JOIN ""Ownerships"" o ON o.""ResidentId"" = r.""Id""
+                  JOIN ""HouseholdAssignments"" o ON o.""PersonProfileId"" = r.""Id""
                     AND o.""SocietyId"" = r.""SocietyId""
                   WHERE r.""SocietyId"" = @SocietyId AND r.""UserId"" = @UserId
                     AND r.""Status"" = 'Active' AND o.""FlatId"" = @FlatId

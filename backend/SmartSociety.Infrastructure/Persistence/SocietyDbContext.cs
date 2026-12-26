@@ -11,6 +11,7 @@ using SmartSociety.Domain.Documents;
 using SmartSociety.Domain.Billing;
 using SmartSociety.Domain.Notifications;
 using SmartSociety.Domain.Payments;
+using SmartSociety.Domain.Identity;
 
 namespace SmartSociety.Infrastructure.Persistence;
 
@@ -18,6 +19,8 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
     : IdentityDbContext<IdentityUser>(options)
 {
     public DbSet<RefreshSession> RefreshSessions => Set<RefreshSession>();
+    public DbSet<AccountCredentialState> AccountCredentialStates =>
+        Set<AccountCredentialState>();
     public DbSet<Society> Societies => Set<Society>();
     public DbSet<SocietyMembership> SocietyMemberships => Set<SocietyMembership>();
     public DbSet<SocietyRoleAssignment> SocietyRoleAssignments => Set<SocietyRoleAssignment>();
@@ -30,6 +33,12 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
     public DbSet<FamilyMember> FamilyMembers => Set<FamilyMember>();
     public DbSet<Ownership> Ownerships => Set<Ownership>();
     public DbSet<Occupancy> Occupancies => Set<Occupancy>();
+    public DbSet<HouseholdAssignment> HouseholdAssignments =>
+        Set<HouseholdAssignment>();
+    public DbSet<TenantApprovalRequest> TenantApprovalRequests =>
+        Set<TenantApprovalRequest>();
+    public DbSet<LegacyAssignmentReconciliation> LegacyAssignmentReconciliations =>
+        Set<LegacyAssignmentReconciliation>();
     public DbSet<DirectoryVisibility> DirectoryVisibilities => Set<DirectoryVisibility>();
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
@@ -126,6 +135,9 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         {
             entity.HasKey(society => society.Id);
             entity.Property(society => society.Name).IsRequired();
+            entity.Property(society => society.Prefix).HasMaxLength(32).IsRequired();
+            entity.Property(society => society.PrefixNormalized).HasMaxLength(32).IsRequired();
+            entity.HasIndex(society => society.PrefixNormalized).IsUnique();
             entity.Property(society => society.Address).IsRequired();
             entity.Property(society => society.FinancialYearDefinition).IsRequired();
             entity.Property(society => society.Status).IsRequired();
@@ -143,6 +155,19 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.HasOne<Society>().WithMany().HasForeignKey(membership => membership.SocietyId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<IdentityUser>().WithMany().HasForeignKey(membership => membership.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+        builder.Entity<AccountCredentialState>(entity =>
+        {
+            entity.HasKey(state => state.UserId);
+            entity.Property(state => state.UserId).IsRequired();
+            entity.Property(state => state.MustChangePassword).IsRequired();
+            entity.Property(state => state.InitialPasswordIssuedAt).IsRequired();
+            entity.HasOne<IdentityUser>().WithOne()
+                .HasForeignKey<AccountCredentialState>(state => state.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<IdentityUser>().WithMany()
+                .HasForeignKey(state => state.LastResetBy)
                 .OnDelete(DeleteBehavior.Restrict);
         });
         builder.Entity<SocietyRoleAssignment>(entity =>
@@ -191,9 +216,11 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         {
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Name).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.Prefix).HasMaxLength(32).IsRequired();
             entity.Property<int>("NameByteLength")
                 .HasComputedColumnSql("DATALENGTH([Name])", stored: true);
             entity.HasIndex(nameof(Building.SocietyId), nameof(Building.Name), "NameByteLength").IsUnique();
+            entity.HasIndex(item => new { item.SocietyId, item.Prefix }).IsUnique();
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
             entity.HasOne<Society>().WithMany().HasForeignKey(item => item.SocietyId)
                 .OnDelete(DeleteBehavior.Restrict);
@@ -202,9 +229,11 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
         {
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Name).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.Prefix).HasMaxLength(32).IsRequired();
             entity.Property<int>("NameByteLength")
                 .HasComputedColumnSql("DATALENGTH([Name])", stored: true);
             entity.HasIndex(nameof(Wing.BuildingId), nameof(Wing.Name), "NameByteLength").IsUnique();
+            entity.HasIndex(item => new { item.BuildingId, item.Prefix }).IsUnique();
             entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
             entity.HasOne<Building>().WithMany()
                 .HasForeignKey(item => new { item.BuildingId, item.SocietyId })
@@ -240,7 +269,8 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                     "(\"UsesSharedParking\" = 0 AND \"ParkingCount\" = 0)");
                 table.HasCheckConstraint(
                     "CK_Flat_OccupancyStatus",
-                    "\"OccupancyStatus\" IN ('Vacant', 'OwnerOccupied', 'TenantOccupied') AND " +
+                    "\"OccupancyStatus\" IN ('Vacant', 'OccupiedOwner', 'OccupiedTenant', " +
+                    "'OwnerOccupied', 'TenantOccupied', 'Unsold', 'SocietyOwned') AND " +
                     "DATALENGTH(\"OccupancyStatus\") = DATALENGTH(RTRIM(\"OccupancyStatus\"))");
             });
             entity.HasKey(item => item.Id);
@@ -326,6 +356,122 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.HasOne<Resident>().WithMany()
                 .HasForeignKey(item => new { item.ResidentId, item.SocietyId })
                 .HasPrincipalKey(item => new { item.Id, item.SocietyId })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+        builder.Entity<HouseholdAssignment>(entity =>
+        {
+            entity.ToTable(table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_HouseholdAssignment_EffectiveDates",
+                    "\"EffectiveUntil\" IS NULL OR \"EffectiveUntil\" >= \"EffectiveFrom\"");
+                table.HasCheckConstraint(
+                    "CK_HouseholdAssignment_Kind",
+                    "\"Kind\" IN ('Owner', 'Tenant')");
+                table.HasCheckConstraint(
+                    "CK_HouseholdAssignment_Primary",
+                    "\"IsPrimary\" = 1");
+            });
+            entity.HasKey(item => item.Id);
+            entity.HasAlternateKey(item => new { item.Id, item.SocietyId });
+            entity.Property(item => item.AccountId).IsRequired();
+            entity.Property(item => item.Kind).HasConversion<string>().IsRequired();
+            entity.Property(item => item.IsPrimary).IsRequired();
+            entity.Property(item => item.CreatedBy).IsRequired();
+            entity.HasIndex(item => new
+                {
+                    item.SocietyId,
+                    item.FlatId,
+                    item.EffectiveFrom
+                });
+            entity.HasIndex(item => new
+                {
+                    item.SocietyId,
+                    item.AccountId,
+                    item.EffectiveFrom
+                });
+            entity.HasIndex(item => new { item.SocietyId, item.FlatId })
+                .IsUnique()
+                .HasFilter("[EffectiveUntil] IS NULL AND [IsPrimary] = 1");
+            entity.HasOne<Society>().WithMany()
+                .HasForeignKey(item => item.SocietyId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Flat>().WithMany()
+                .HasForeignKey(item => new { item.FlatId, item.SocietyId })
+                .HasPrincipalKey(item => new { item.Id, item.SocietyId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Resident>().WithMany()
+                .HasForeignKey(item => new { item.PersonProfileId, item.SocietyId })
+                .HasPrincipalKey(item => new { item.Id, item.SocietyId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<IdentityUser>().WithMany()
+                .HasForeignKey(item => item.AccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<IdentityUser>().WithMany()
+                .HasForeignKey(item => item.CreatedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<IdentityUser>().WithMany()
+                .HasForeignKey(item => item.EndedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+        builder.Entity<TenantApprovalRequest>(entity =>
+        {
+            entity.ToTable(table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_TenantApprovalRequest_EffectiveDates",
+                    "\"ProposedEffectiveUntil\" IS NULL OR " +
+                    "\"ProposedEffectiveUntil\" >= \"ProposedEffectiveFrom\"");
+                table.HasCheckConstraint(
+                    "CK_TenantApprovalRequest_Status",
+                    "\"Status\" IN ('Pending', 'Approved', 'Rejected', 'Withdrawn')");
+                table.HasCheckConstraint(
+                    "CK_TenantApprovalRequest_Decision",
+                    "(\"Status\" = 'Pending' AND \"ReviewedBy\" IS NULL) OR " +
+                    "(\"Status\" <> 'Pending' AND \"ReviewedBy\" IS NOT NULL)");
+            });
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Username).HasMaxLength(128).IsRequired();
+            entity.Property(item => item.Status).HasConversion<string>().IsRequired();
+            entity.Property(item => item.SubmittedBy).IsRequired();
+            entity.HasIndex(item => new { item.SocietyId, item.FlatId, item.Status });
+            entity.HasOne<Society>().WithMany()
+                .HasForeignKey(item => item.SocietyId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Flat>().WithMany()
+                .HasForeignKey(item => new { item.FlatId, item.SocietyId })
+                .HasPrincipalKey(item => new { item.Id, item.SocietyId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Resident>().WithMany()
+                .HasForeignKey(item => new { item.PersonProfileId, item.SocietyId })
+                .HasPrincipalKey(item => new { item.Id, item.SocietyId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<HouseholdAssignment>().WithMany()
+                .HasForeignKey(item => item.AssignmentId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<IdentityUser>().WithMany()
+                .HasForeignKey(item => item.SubmittedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<IdentityUser>().WithMany()
+                .HasForeignKey(item => item.ReviewedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+        builder.Entity<LegacyAssignmentReconciliation>(entity =>
+        {
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.ConflictType).HasMaxLength(100).IsRequired();
+            entity.Property(item => item.LegacyRecordIds).HasMaxLength(2000).IsRequired();
+            entity.Property(item => item.Resolution).HasMaxLength(1000);
+            entity.HasIndex(item => new { item.SocietyId, item.FlatId, item.ResolvedAt });
+            entity.HasOne<Society>().WithMany()
+                .HasForeignKey(item => item.SocietyId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Flat>().WithMany()
+                .HasForeignKey(item => new { item.FlatId, item.SocietyId })
+                .HasPrincipalKey(item => new { item.Id, item.SocietyId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<IdentityUser>().WithMany()
+                .HasForeignKey(item => item.ResolvedBy)
                 .OnDelete(DeleteBehavior.Restrict);
         });
         builder.Entity<DirectoryVisibility>(entity =>
@@ -509,6 +655,9 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
             entity.Property(item => item.TaxTotal).HasPrecision(18, 2).IsRequired();
             entity.Property(item => item.Total).HasPrecision(18, 2).IsRequired();
             entity.Property(item => item.CreatedBy).IsRequired();
+            entity.Property(item => item.RecipientType).HasConversion<string>().IsRequired();
+            entity.Property(item => item.RecipientName).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.RecipientResolvedAt).IsRequired();
             entity.Property<int>("InvoiceGroupByteLength")
                 .HasComputedColumnSql("DATALENGTH([InvoiceGroup])", stored: true);
             entity.HasIndex(nameof(Invoice.SocietyId), nameof(Invoice.FlatId), nameof(Invoice.CycleId),
@@ -524,6 +673,21 @@ public sealed class SocietyDbContext(DbContextOptions<SocietyDbContext> options)
                 .HasPrincipalKey(item => new { item.Id, item.SocietyId })
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<IdentityUser>().WithMany().HasForeignKey(item => item.CreatedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Resident>().WithMany()
+                .HasForeignKey(item => new
+                {
+                    item.RecipientPersonProfileId,
+                    item.SocietyId
+                })
+                .HasPrincipalKey(item => new
+                {
+                    Id = (Guid?)item.Id,
+                    item.SocietyId
+                })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<HouseholdAssignment>().WithMany()
+                .HasForeignKey(item => item.RecipientAssignmentId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
         builder.Entity<InvoicePaymentRequest>(entity =>

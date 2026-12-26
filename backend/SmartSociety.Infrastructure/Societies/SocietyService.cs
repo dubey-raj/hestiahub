@@ -4,8 +4,11 @@ using Microsoft.EntityFrameworkCore;
 using SmartSociety.Application.Auditing;
 using SmartSociety.Application.Infrastructure;
 using SmartSociety.Application.Societies;
+using SmartSociety.Application.Identity;
 using SmartSociety.Domain.Auditing;
+using SmartSociety.Domain.Identity;
 using SmartSociety.Domain.Societies;
+using SmartSociety.Domain.Residents;
 using SmartSociety.Infrastructure.Persistence;
 using SmartSociety.Infrastructure.Security;
 
@@ -20,18 +23,82 @@ public sealed class SocietyService(
         string actorId, SocietyRegistration request, CancellationToken cancellationToken)
     {
         request = workflows.NormalizeAndValidateRegistration(request);
+        var accountWorkflows = new AccountWorkflows();
+        var temporaryPassword = accountWorkflows.GenerateTemporaryPassword();
+        var username = accountWorkflows.AdministratorUsername(request.Prefix);
+        if (await db.Societies.AnyAsync(
+                item => item.PrefixNormalized == request.Prefix.ToUpperInvariant(),
+                cancellationToken))
+            throw new SocietyValidationException("A society with this prefix already exists.");
+        if (await users.FindByNameAsync(username) is not null)
+            throw new SocietyValidationException("The default administrator username already exists.");
+
         var society = new Society
         {
             Id = Guid.NewGuid(),
             Name = request.Name.Trim(),
+            Prefix = request.Prefix,
+            PrefixNormalized = request.Prefix.ToUpperInvariant(),
             Address = request.Address.Trim(),
             FinancialYearDefinition = request.FinancialYearDefinition.Trim(),
             Status = "Active"
         };
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var user = new IdentityUser
+        {
+            UserName = username,
+            LockoutEnabled = true
+        };
+        var created = await users.CreateAsync(user, temporaryPassword);
+        if (!created.Succeeded)
+            throw new SocietyValidationException(
+                "The default administrator account could not be created: " +
+                string.Join("; ", created.Errors.Select(error => error.Description)));
+        var membership = new SocietyMembership
+        {
+            Id = Guid.NewGuid(),
+            SocietyId = society.Id,
+            UserId = user.Id,
+            Status = SocietyMembershipStatus.Active
+        };
         db.Societies.Add(society);
-        await StageAndSave(actorId, null, "Register", "Society", society.Id, AuditOutcome.Succeeded,
+        db.SocietyMemberships.Add(membership);
+        db.SocietyRoleAssignments.Add(new SocietyRoleAssignment
+        {
+            Id = Guid.NewGuid(),
+            MembershipId = membership.Id,
+            Role = SocietyRoleNames.SocietyAdministrator,
+            EffectiveFrom = workflows.Today
+        });
+        db.AccountCredentialStates.Add(new AccountCredentialState
+        {
+            UserId = user.Id,
+            MustChangePassword = true,
+            InitialPasswordIssuedAt = clock.UtcNow
+        });
+        db.RolePermissions.AddRange(workflows.DefaultSocietyPermissions()
+            .Select(permission => new RolePermission
+            {
+                Id = Guid.NewGuid(),
+                SocietyId = society.Id,
+                Role = permission.Role,
+                Resource = permission.Resource,
+                Action = permission.Action
+            }));
+        await StageAndSave(
+            actorId,
+            null,
+            "Register",
+            "CreateSocietyWithAdministrator",
+            society.Id,
+            AuditOutcome.Succeeded,
             cancellationToken);
-        return new SocietyCreated(society.Id, society.Name);
+        await transaction.CommitAsync(cancellationToken);
+        return new SocietyCreated(
+            society.Id,
+            society.Name,
+            new SocietyAdministratorCredential(
+                user.Id, username, temporaryPassword, true));
     }
 
     public Task<SocietyPage<SocietyCreated>> ListRegisteredAsync(
@@ -109,14 +176,32 @@ public sealed class SocietyService(
         request = workflows.ValidateUserCreation(request, actorId);
 
         await RequireSociety(societyId, cancellationToken);
-        var email = request.Email.Trim();
-        var existingUser = await users.FindByEmailAsync(email);
+        if (request.Role is SocietyRoleNames.SocietyAdministrator or
+            SocietyRoleNames.Treasurer)
+        {
+            var societyPrefix = await db.Societies
+                .Where(item => item.Id == societyId)
+                .Select(item => item.Prefix)
+                .SingleAsync(cancellationToken);
+            var expected = new AccountWorkflows()
+                .SocietyRoleUsername(societyPrefix, request.Role);
+            if (!string.Equals(
+                    request.Username,
+                    expected,
+                    StringComparison.OrdinalIgnoreCase))
+                throw new SocietyValidationException(
+                    $"The username for this role must be {expected}.");
+        }
+        var email = request.Email?.Trim();
+        var username = request.Username.Trim();
+        var temporaryPassword = new AccountWorkflows().GenerateTemporaryPassword();
+        var existingUser = await users.FindByNameAsync(username);
         if (existingUser is not null)
         {
             if (existingUser.Id == actorId)
                 throw new SocietyValidationException(
                     "A user cannot assign or change their own society role.");
-            throw new SocietyValidationException("An account with this email already exists.");
+            throw new SocietyValidationException("An account with this username already exists.");
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(
@@ -127,19 +212,19 @@ public sealed class SocietyService(
             await RequireActorCanCreateUserAsync(actorId, societyId, cancellationToken);
             var user = new IdentityUser
             {
-                UserName = email,
+                UserName = username,
                 Email = email,
                 LockoutEnabled = true
             };
             IdentityResult created;
             try
             {
-                created = await users.CreateAsync(user, request.Password);
+                created = await users.CreateAsync(user, temporaryPassword);
             }
             catch (DbUpdateException)
             {
                 throw new SocietyValidationException(
-                    "An account with this email already exists.");
+                    "An account with this username already exists.");
             }
             if (!created.Succeeded)
             {
@@ -159,6 +244,12 @@ public sealed class SocietyService(
                 Status = SocietyMembershipStatus.Active
             };
             db.SocietyMemberships.Add(membership);
+            db.AccountCredentialStates.Add(new AccountCredentialState
+            {
+                UserId = user.Id,
+                MustChangePassword = true,
+                InitialPasswordIssuedAt = clock.UtcNow
+            });
             db.SocietyRoleAssignments.Add(new SocietyRoleAssignment
             {
                 Id = Guid.NewGuid(),
@@ -179,6 +270,8 @@ public sealed class SocietyService(
             await transaction.CommitAsync(cancellationToken);
             return new SocietyUserCreated(
                 user.Id,
+                username,
+                temporaryPassword,
                 membership.Id,
                 request.Role,
                 membership.Status.ToString(),
@@ -243,7 +336,13 @@ public sealed class SocietyService(
     {
         workflows.ValidateText(name, nameof(name), 200);
         await RequireSociety(societyId, cancellationToken);
-        var item = new Building { Id = Guid.NewGuid(), SocietyId = societyId, Name = name.Trim() };
+        var item = new Building
+        {
+            Id = Guid.NewGuid(),
+            SocietyId = societyId,
+            Name = name.Trim(),
+            Prefix = new AccountWorkflows().NormalizePrefix(name)
+        };
         db.Buildings.Add(item);
         await StageAndSave(actorId, traceId, "Create", "Building", item.Id, AuditOutcome.Succeeded,
             cancellationToken, societyId);
@@ -268,7 +367,11 @@ public sealed class SocietyService(
             throw new SocietyValidationException("The building does not belong to this society.");
         var item = new Wing
         {
-            Id = Guid.NewGuid(), SocietyId = societyId, BuildingId = buildingId, Name = name.Trim()
+            Id = Guid.NewGuid(),
+            SocietyId = societyId,
+            BuildingId = buildingId,
+            Name = name.Trim(),
+            Prefix = new AccountWorkflows().NormalizePrefix(name)
         };
         db.Wings.Add(item);
         await StageAndSave(actorId, traceId, "Create", "Wing", item.Id, AuditOutcome.Succeeded,
@@ -337,6 +440,62 @@ public sealed class SocietyService(
             item.ParkingCount, item.UsesSharedParking, item.OccupancyStatus.ToString());
     }
 
+    public async Task<FlatRecord> UpdateFlatStatusAsync(
+        string actorId,
+        string traceId,
+        Guid societyId,
+        Guid flatId,
+        string status,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        workflows.ValidateText(reason, nameof(reason), 500);
+        if (!Enum.TryParse<FlatOccupancyStatus>(status, true, out var parsed) ||
+            !Enum.IsDefined(typeof(FlatOccupancyStatus), parsed))
+            throw new SocietyValidationException("The unit status is invalid.");
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var flat = await db.Flats.SingleOrDefaultAsync(
+            item => item.Id == flatId && item.SocietyId == societyId,
+            cancellationToken)
+            ?? throw new SocietyValidationException("The unit does not exist.");
+        var active = await db.HouseholdAssignments
+            .Where(item =>
+                item.SocietyId == societyId &&
+                item.FlatId == flatId &&
+                item.EffectiveUntil == null)
+            .SingleOrDefaultAsync(cancellationToken);
+        var occupied = parsed is FlatOccupancyStatus.OccupiedOwner or
+            FlatOccupancyStatus.OccupiedTenant;
+        if (occupied && active is null)
+            throw new SocietyValidationException(
+                "An occupied unit requires an active primary assignment.");
+        if (!occupied && active is not null)
+            throw new SocietyValidationException(
+                "End the active primary assignment before changing this unit status.");
+        if (parsed == FlatOccupancyStatus.OccupiedOwner &&
+            active?.Kind != AssignmentKind.Owner)
+            throw new SocietyValidationException(
+                "Owner-occupied status requires an owner assignment.");
+        if (parsed == FlatOccupancyStatus.OccupiedTenant &&
+            active?.Kind != AssignmentKind.Tenant)
+            throw new SocietyValidationException(
+                "Tenant-occupied status requires a tenant assignment.");
+        flat.OccupancyStatus = parsed;
+        await StageAndSave(
+            actorId,
+            traceId,
+            "ChangeUnitStatus",
+            SocietyManagementPolicy.Flat,
+            flat.Id,
+            AuditOutcome.Succeeded,
+            cancellationToken,
+            societyId);
+        await transaction.CommitAsync(cancellationToken);
+        return new FlatRecord(
+            flat.Id, flat.FloorId, flat.Identifier, flat.Type, flat.Area,
+            flat.ParkingCount, flat.UsesSharedParking, flat.OccupancyStatus.ToString());
+    }
+
     public async Task<FlatRecord?> GetFlatAsync(
         Guid societyId, Guid flatId, CancellationToken cancellationToken)
     {
@@ -364,6 +523,29 @@ public sealed class SocietyService(
             item => item.Id == flatId && item.SocietyId == societyId, cancellationToken);
         if (item is null)
             return null;
+        if (item.OccupancyStatus != input.OccupancyStatus)
+        {
+            var activeKind = await db.HouseholdAssignments
+                .Where(item =>
+                    item.SocietyId == societyId &&
+                    item.FlatId == flatId &&
+                    item.EffectiveUntil == null)
+                .Select(item => (AssignmentKind?)item.Kind)
+                .SingleOrDefaultAsync(cancellationToken);
+            var occupied = input.OccupancyStatus is
+                FlatOccupancyStatus.OccupiedOwner or
+                FlatOccupancyStatus.OccupiedTenant;
+            if ((occupied && activeKind is null) ||
+                (!occupied && activeKind is not null) ||
+                (input.OccupancyStatus == FlatOccupancyStatus.OccupiedOwner &&
+                    activeKind != AssignmentKind.Owner) ||
+                (input.OccupancyStatus == FlatOccupancyStatus.OccupiedTenant &&
+                    activeKind != AssignmentKind.Tenant))
+            {
+                throw new SocietyValidationException(
+                    "The requested unit status conflicts with the active primary assignment.");
+            }
+        }
         item.FloorId = floorId;
         item.Identifier = input.Identifier;
         item.Type = input.Type;
@@ -440,6 +622,56 @@ public sealed class SocietyService(
                 .OrderBy(item => item.Role).ThenBy(item => item.Resource).ThenBy(item => item.Action)
                 .Select(item => new PermissionRecord(item.Role, item.Resource, item.Action)),
             page, pageSize, cancellationToken);
+
+    public async Task<MembershipRecord> UpdateMembershipAsync(
+        string actorId,
+        string traceId,
+        Guid societyId,
+        Guid membershipId,
+        string role,
+        CivilDate effectiveFrom,
+        CivilDate? effectiveUntil,
+        CancellationToken cancellationToken)
+    {
+        workflows.ValidateEffectivePeriod(effectiveFrom, effectiveUntil);
+        if (!SocietyRoleNames.Assignable.Contains(role))
+            throw new SocietyValidationException("The role cannot be assigned.");
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var membership = await db.SocietyMemberships.SingleOrDefaultAsync(
+            item => item.Id == membershipId && item.SocietyId == societyId,
+            cancellationToken)
+            ?? throw new SocietyValidationException("The society account does not exist.");
+        var assignments = await db.SocietyRoleAssignments
+            .Where(item => item.MembershipId == membership.Id)
+            .ToListAsync(cancellationToken);
+        db.SocietyRoleAssignments.RemoveRange(assignments);
+        db.SocietyRoleAssignments.Add(new SocietyRoleAssignment
+        {
+            Id = Guid.NewGuid(),
+            MembershipId = membership.Id,
+            Role = role,
+            EffectiveFrom = effectiveFrom,
+            EffectiveUntil = effectiveUntil
+        });
+        membership.Status = SocietyMembershipStatus.Active;
+        await StageAndSave(
+            actorId,
+            traceId,
+            "Update",
+            SocietyManagementPolicy.Membership,
+            membership.Id,
+            AuditOutcome.Succeeded,
+            cancellationToken,
+            societyId);
+        await transaction.CommitAsync(cancellationToken);
+        return new MembershipRecord(
+            membership.Id,
+            membership.UserId,
+            role,
+            membership.Status.ToString(),
+            effectiveFrom,
+            effectiveUntil);
+    }
 
     public async Task ReplacePermissionsAsync(
         string actorId, string traceId, Guid societyId,

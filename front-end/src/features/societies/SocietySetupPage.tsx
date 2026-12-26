@@ -18,6 +18,11 @@ import {
 import type { PaletteMode } from '@mui/material'
 import { apiRequest, describeRequestError, rolesForSociety, useSession } from '../../auth/SessionProvider'
 import ResidentsPage from '../residents/ResidentsPage'
+import ResidentHistoryPage from '../residents/ResidentHistoryPage'
+import HouseholdPage from '../residents/HouseholdPage'
+import TenantOnboardingPage from '../residents/TenantOnboardingPage'
+import TenantApprovalsPage from '../residents/TenantApprovalsPage'
+import ResidentDirectoryPage from '../residents/ResidentDirectoryPage'
 import MyFlatsPage from '../residents/MyFlatsPage'
 import InvoicesPage from '../billing/InvoicesPage'
 import PaymentsPage from '../payments/PaymentsPage'
@@ -27,6 +32,8 @@ import PageState from '../../components/ui/PageState'
 import ResponsiveTable from '../../components/ui/ResponsiveTable'
 import SectionCard from '../../components/ui/SectionCard'
 import AppShell from '../../components/app-shell/AppShell'
+import PasswordChangePage from '../../auth/PasswordChangePage'
+import AccountProfilePage from '../../auth/AccountProfilePage'
 import {
   getWorkspaceNavigation,
   type WorkspaceDestination,
@@ -59,7 +66,7 @@ type FieldDefinition = {
   options?: Array<string | { value: string; label: string }>
 }
 
-type UserOption = { id: string; email: string }
+type UserOption = { id: string; username: string; email: string | undefined }
 
 function roleLabel(role: string) {
   if (role === 'SocietyAdministrator') return 'SocietyAdministrator (Secretary)'
@@ -146,9 +153,19 @@ export function RegistrationForm({ onCreated }: {
   onCreated: (society: SocietySelectionItem) => void
 }) {
   const { session } = useSession()
-  const [values, setValues] = useState({ name: '', address: '', financialYearDefinition: '' })
+  const [values, setValues] = useState({
+    prefix: '',
+    name: '',
+    address: '',
+    financialYearDefinition: '',
+  })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [created, setCreated] = useState<{
+    society: SocietySelectionItem
+    username: string
+    temporaryPassword: string
+  } | null>(null)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -161,7 +178,14 @@ export function RegistrationForm({ onCreated }: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(values),
       })
-      onCreated({ id: readString(created, 'id'), name: readString(created, 'name') })
+      if (!isRecord(created) || !isRecord(created.administrator)) {
+        throw new Error('Invalid response.')
+      }
+      setCreated({
+        society: { id: readString(created, 'id'), name: readString(created, 'name') },
+        username: readString(created.administrator, 'username'),
+        temporaryPassword: readString(created.administrator, 'temporaryPassword'),
+      })
     } catch (reason) {
       setError(describeRequestError(reason))
     } finally {
@@ -172,10 +196,37 @@ export function RegistrationForm({ onCreated }: {
   return (
     <SectionCard
       title="Register a society"
-      description="The server will allow this only for an authorized platform administrator."
+      description="Create the society and its society-prefixed administrator Account in one step."
     >
       {error && <PageState kind="error" message={error} />}
+      {created && (
+        <Alert severity="warning">
+          <Stack spacing={1}>
+            <Typography>
+              Administrator username: <strong>{created.username}</strong>
+            </Typography>
+            <Typography>
+              Temporary password: <strong>{created.temporaryPassword}</strong>
+            </Typography>
+            <Typography variant="body2">
+              Give these credentials to the intended administrator once. The password
+              must be changed at first sign-in and is not shown again.
+            </Typography>
+            <Button
+              variant="outlined"
+              onClick={() => onCreated(created.society)}
+              sx={{ alignSelf: 'flex-start' }}
+            >
+              Continue to society
+            </Button>
+          </Stack>
+        </Alert>
+      )}
       <Stack component="form" spacing={2.5} onSubmit={submit} className="setup-form">
+        <TextField label="Society prefix" required value={values.prefix}
+          helperText="Used in usernames, for example greenfields_admin"
+          onChange={(event) => setValues({ ...values, prefix: event.target.value })}
+          disabled={busy} />
         <TextField label="Society name" required value={values.name}
           onChange={(event) => setValues({ ...values, name: event.target.value })} disabled={busy} />
         <TextField label="Address" required multiline minRows={2} value={values.address}
@@ -185,7 +236,7 @@ export function RegistrationForm({ onCreated }: {
           onChange={(event) => setValues({ ...values, financialYearDefinition: event.target.value })}
           disabled={busy} />
         <FormActions align="flex-start">
-          <Button type="submit" variant="contained" disabled={busy}>
+          <Button type="submit" variant="contained" disabled={busy || created !== null}>
             {busy ? 'Registering...' : 'Register society'}
           </Button>
         </FormActions>
@@ -278,74 +329,13 @@ function ProfilePanel({ society }: { society: SocietySelectionItem }) {
   )
 }
 
-function InitialAdministratorPanel({ societyId }: { societyId: string }) {
-  const { session } = useSession()
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [createdEmail, setCreatedEmail] = useState<string | null>(null)
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!session) return
-    setBusy(true)
-    setError(null)
-    try {
-      await authenticatedJson(
-        session.accessToken,
-        `/societies/${societyId}/initial-administrator`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: email.trim(), password }),
-        },
-      )
-      setCreatedEmail(email.trim())
-      setPassword('')
-    } catch (reason) {
-      setPassword('')
-      setError(describeRequestError(reason))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <SectionCard
-      title="Initial society administrator"
-      description="A platform administrator can create the first account for this society. Sign in with the created account to manage its premises. The password is not stored by this screen."
-    >
-      {createdEmail && (
-        <PageState
-          kind="success"
-          message={`${createdEmail} was created with the SocietyAdministrator grants. Sign out and sign in with that account before managing buildings or other society records.`}
-        />
-      )}
-      {error && <PageState kind="error" message={error} />}
-      <Stack component="form" spacing={2.5} onSubmit={submit} className="setup-form">
-        <TextField label="Administrator email" type="email" autoComplete="new-username"
-          required value={email} onChange={(event) => setEmail(event.target.value)} disabled={busy} />
-        <TextField label="Initial password" type="password" autoComplete="new-password"
-          required helperText="Use uppercase, lowercase, number, and symbol."
-          value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} />
-        <FormActions align="flex-start">
-          <Button type="submit" variant="contained" disabled={busy}>
-            {busy ? 'Creating...' : 'Create society administrator'}
-          </Button>
-        </FormActions>
-      </Stack>
-    </SectionCard>
-  )
-}
-
 function SocietyUserForm({ societyId, onCreated }: {
   societyId: string
   onCreated: (userId: string) => void
 }) {
   const { session } = useSession()
   const [form, setForm] = useState({
-    email: '', password: '', role: 'Treasurer', effectiveFrom: '', effectiveUntil: '',
+    username: '', email: '', role: 'Treasurer', effectiveFrom: '', effectiveUntil: '',
   })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -372,12 +362,15 @@ function SocietyUserForm({ societyId, onCreated }: {
         },
       )
       const userId = readString(created, 'userId')
-      setSuccess(`Account created for ${form.email.trim()} and ${form.role} assigned.`)
-      setForm({ ...form, email: '', password: '' })
+      const temporaryPassword = readString(created, 'temporaryPassword')
+      setSuccess(
+        `Account ${form.username.trim()} created. Temporary password: ${temporaryPassword}. ` +
+        'It will be required to change at first sign-in.',
+      )
+      setForm({ ...form, username: '', email: '' })
       onCreated(userId)
     } catch (reason) {
       setError(describeRequestError(reason))
-      setForm({ ...form, password: '' })
     } finally {
       setBusy(false)
     }
@@ -392,13 +385,12 @@ function SocietyUserForm({ societyId, onCreated }: {
       {success && <PageState kind="success" message={success} />}
       <Stack component="form" spacing={2.5} onSubmit={submit} className="setup-form">
         <Box className="setup-form-grid">
-          <TextField label="Email" type="email" autoComplete="new-username" required
+          <TextField label="Username" autoComplete="username" required
+            value={form.username} disabled={busy}
+            onChange={(event) => setForm({ ...form, username: event.target.value })} />
+          <TextField label="Contact email (optional)" type="email" autoComplete="email"
             value={form.email} disabled={busy}
             onChange={(event) => setForm({ ...form, email: event.target.value })} />
-          <TextField label="Temporary password" type="password" autoComplete="new-password"
-            required helperText="Use uppercase, lowercase, number, and symbol."
-            value={form.password} disabled={busy}
-            onChange={(event) => setForm({ ...form, password: event.target.value })} />
           <TextField select label="Society role" required value={form.role} disabled={busy}
             onChange={(event) => setForm({ ...form, role: event.target.value })}>
             {['SocietyAdministrator', 'Treasurer', 'CommitteeMember', 'FlatOwner', 'Tenant', 'MaintenanceStaff']
@@ -427,6 +419,9 @@ function MembershipPanel({ societyId }: { societyId: string }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [resetUserId, setResetUserId] = useState('')
+  const [resetting, setResetting] = useState(false)
+  const [resetPassword, setResetPassword] = useState<string | null>(null)
   const base = `/societies/${societyId}`
 
   useEffect(() => {
@@ -436,7 +431,9 @@ function MembershipPanel({ societyId }: { societyId: string }) {
     setError(null)
     loadAllRecords(session.accessToken, `${base}/users/options`, (item) => ({
       id: readString(item, 'id'),
-      email: readString(item, 'email'),
+      username: readString(item, 'username'),
+      email: typeof item === 'object' && item !== null && 'email' in item &&
+        typeof item.email === 'string' ? item.email : undefined,
     }))
       .then((loaded) => { if (active) setOptions(loaded) })
       .catch((reason: unknown) => { if (active) setError(describeRequestError(reason)) })
@@ -445,9 +442,28 @@ function MembershipPanel({ societyId }: { societyId: string }) {
   }, [attempt, base, session])
 
   const userNames = useMemo(
-    () => new Map(options.map((item) => [item.id, item.email])),
+    () => new Map(options.map((item) => [item.id, item.username])),
     [options],
   )
+
+  async function resetSelectedPassword() {
+    if (!session || !resetUserId) return
+    setResetting(true)
+    setError(null)
+    setResetPassword(null)
+    try {
+      const result = await authenticatedJson(
+        session.accessToken,
+        `/platform/accounts/${resetUserId}/password/reset`,
+        { method: 'POST' },
+      )
+      setResetPassword(readString(result, 'temporaryPassword'))
+    } catch (reason) {
+      setError(describeRequestError(reason))
+    } finally {
+      setResetting(false)
+    }
+  }
 
   return (
     <Stack spacing={3}>
@@ -466,23 +482,66 @@ function MembershipPanel({ societyId }: { societyId: string }) {
       ) : (
         <ResourcePanel
           key={attempt}
-          title="Memberships"
+          title="Accounts"
           path={`${base}/memberships`}
-          description="Assign an authorized role to an existing user account."
+          description="Edit the current society account role and effective period."
           fields={[
-            {
-              name: 'userId',
-              label: 'Existing user',
-              type: 'select',
-              required: true,
-              options: options.map((item) => ({ value: item.id, label: item.email })),
-            },
+            { name: 'userId', label: 'Username', required: true },
             { name: 'role', label: 'Role', type: 'select', required: true, options: ['SocietyAdministrator', 'Treasurer', 'CommitteeMember', 'FlatOwner', 'Tenant', 'MaintenanceStaff'] },
             { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true },
             { name: 'effectiveUntil', label: 'Effective until', type: 'date' },
           ]}
-          display={(item) => `${userNames.get(readString(item, 'userId')) ?? 'Existing user'} · ${readString(item, 'role')}`}
+          display={(item) => `${userNames.get(readString(item, 'userId')) ?? readString(item, 'userId')} · ${readString(item, 'role')}`}
+          editable
+          hideCreate
+          idField="membershipId"
+          updatePath={(item) => `${base}/memberships/${readString(item, 'membershipId')}`}
+          formatValue={(field, item) =>
+            field.name === 'userId'
+              ? userNames.get(String(item.userId)) ?? String(item.userId ?? '—')
+              : item[field.name] === null || item[field.name] === undefined
+                ? '—'
+                : String(item[field.name])}
         />
+      )}
+      {session?.isPlatformAdmin && (
+        <SectionCard
+          title="Reset user password"
+          description="Generate a one-time temporary password. The user must replace it before normal sign-in."
+        >
+          {resetPassword && (
+            <Alert severity="warning">
+              Temporary password: <strong>{resetPassword}</strong>. Copy it now; it is not
+              shown again.
+            </Alert>
+          )}
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center">
+            <TextField
+              select
+              fullWidth
+              label="User"
+              value={resetUserId}
+              onChange={(event) => {
+                setResetUserId(event.target.value)
+                setResetPassword(null)
+              }}
+              disabled={resetting}
+            >
+              {options.map((option) => (
+                <MenuItem key={option.id} value={option.id}>
+                  {option.username}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Button
+              variant="contained"
+              disabled={!resetUserId || resetting}
+              onClick={resetSelectedPassword}
+            >
+              {resetting ? 'Resetting...' : 'Reset password'}
+            </Button>
+          </Stack>
+        </SectionCard>
       )}
     </Stack>
   )
@@ -783,9 +842,9 @@ function PremisesPanel({ societyId, kind }: {
                     value={parkingCount} inputProps={{ min: usesSharedParking ? 1 : 0, step: 1 }}
                     disabled={saving || !usesSharedParking}
                     onChange={(event) => setParkingCount(event.target.value)} />
-                  <TextField select label="Occupancy status" required value={occupancyStatus} disabled={saving}
+                  <TextField select label="Unit status" required value={occupancyStatus} disabled={saving}
                     onChange={(event) => setOccupancyStatus(event.target.value)}>
-                    {['Vacant', 'OwnerOccupied', 'TenantOccupied'].map((item) =>
+                    {['Vacant', 'OccupiedOwner', 'OccupiedTenant', 'Unsold', 'SocietyOwned'].map((item) =>
                       <MenuItem key={item} value={item}>{item}</MenuItem>)}
                   </TextField>
                 </>
@@ -840,6 +899,11 @@ function ResourcePanel({
   display,
   submitMethod = 'POST',
   getPayload,
+  editable = false,
+  idField = 'id',
+  updatePath,
+  hideCreate = false,
+  formatValue,
 }: {
   title: string
   path: string
@@ -848,6 +912,11 @@ function ResourcePanel({
   display: (item: Record<string, unknown>) => string
   submitMethod?: 'POST' | 'PUT'
   getPayload?: (values: Record<string, string>, items: Record<string, unknown>[]) => unknown
+  editable?: boolean
+  idField?: string
+  updatePath?: (item: Record<string, unknown>) => string
+  hideCreate?: boolean
+  formatValue?: (field: FieldDefinition, item: Record<string, unknown>) => string
 }) {
   const { session } = useSession()
   const [data, setData] = useState<Collection<Record<string, unknown>> | null>(null)
@@ -856,6 +925,7 @@ function ResourcePanel({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [editing, setEditing] = useState<Record<string, unknown> | null>(null)
 
   const load = useCallback(() => {
     if (!session) return
@@ -900,12 +970,16 @@ function ResourcePanel({
     setSaving(true)
     setError(null)
     try {
-      await authenticatedJson(session.accessToken, path, {
-        method: submitMethod,
+      await authenticatedJson(
+        session.accessToken,
+        editing && updatePath ? updatePath(editing) : path,
+        {
+        method: editing ? 'PATCH' : submitMethod,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(getPayload ? getPayload(values, data?.items ?? []) : payload),
       })
       setValues({})
+      setEditing(null)
       setAttempt((value) => value + 1)
     } catch (reason) {
       setError(describeRequestError(reason))
@@ -914,9 +988,19 @@ function ResourcePanel({
     }
   }
 
+  function editRecord(item: Record<string, unknown>) {
+    setEditing(item)
+    setValues(Object.fromEntries(fields.map((field) => [
+      field.name,
+      item[field.name] === null || item[field.name] === undefined
+        ? ''
+        : String(item[field.name]),
+    ])))
+  }
+
   return (
     <Stack spacing={3}>
-      <SectionCard title={title} description={description}>
+      {(!hideCreate || editing) && <SectionCard title={title} description={description}>
         {error && (
           <PageState
             kind="error"
@@ -947,11 +1031,22 @@ function ResourcePanel({
           </Box>
           <FormActions align="flex-start">
             <Button type="submit" variant="contained" disabled={saving}>
-              {saving ? 'Saving...' : `Save ${title.toLowerCase()}`}
+              {saving ? 'Saving...' : editing ? 'Update record' : `Save ${title.toLowerCase()}`}
             </Button>
+            {editing && (
+              <Button
+                onClick={() => {
+                  setEditing(null)
+                  setValues({})
+                }}
+                disabled={saving}
+              >
+                Cancel edit
+              </Button>
+            )}
           </FormActions>
         </Stack>
-      </SectionCard>
+      </SectionCard>}
       <SectionCard title="Current records">
         {loading ? (
           <PageState kind="loading" message={`Loading ${title.toLowerCase()}...`} />
@@ -959,17 +1054,41 @@ function ResourcePanel({
           <ResponsiveTable label={`${title} records`} minWidth={480}>
             <TableHead>
               <TableRow>
-                <TableCell>Record</TableCell>
+                {fields.map((field) => (
+                  <TableCell key={field.name}>{field.label}</TableCell>
+                ))}
+                {editable && <TableCell>Actions</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
               {data.items.map((item, index) => (
                 <TableRow
-                  key={typeof item.id === 'string' ? item.id
+                  aria-label={displayRecord(item)}
+                  key={typeof item[idField] === 'string' ? String(item[idField])
                     : typeof item.membershipId === 'string' ? item.membershipId
                       : `${String(item.role ?? '')}-${String(item.resource ?? '')}-${String(item.action ?? '')}-${index}`}
                 >
-                  <TableCell>{displayRecord(item)}</TableCell>
+                  {fields.map((field) => (
+                    <TableCell key={field.name}>
+                      {formatValue
+                        ? formatValue(field, item)
+                        : item[field.name] === null || item[field.name] === undefined
+                          ? '—'
+                          : typeof item[field.name] === 'boolean'
+                            ? item[field.name] ? 'Yes' : 'No'
+                            : String(item[field.name])}
+                    </TableCell>
+                  ))}
+                  {editable && (
+                    <TableCell>
+                      <Button
+                        onClick={() => editRecord(item)}
+                        disabled={saving || !updatePath}
+                      >
+                        Edit
+                      </Button>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -1047,16 +1166,15 @@ export default function SocietySetupPage({
   const isSocietyAdmin = roles.has('SocietyAdministrator')
   const isTreasurer = roles.has('Treasurer')
   const isFlatOwner = roles.has('FlatOwner')
+  const isCommitteeMember = roles.has('CommitteeMember')
   const canReadNotifications = [
     'SocietyAdministrator', 'Treasurer', 'CommitteeMember',
     'FlatOwner', 'Tenant', 'MaintenanceStaff',
   ].some((role) => roles.has(role))
   const contentByDestination: Partial<Record<WorkspaceDestination, ReactNode>> = {}
+  contentByDestination.security = <PasswordChangePage />
+  contentByDestination['account-profile'] = <AccountProfilePage />
 
-  if (isPlatformAdmin) {
-    contentByDestination['initial-administrator'] =
-      <InitialAdministratorPanel societyId={selected.id} />
-  }
   if (isSocietyAdmin) {
     contentByDestination.profile = <ProfilePanel society={selected} />
     contentByDestination.buildings =
@@ -1068,13 +1186,34 @@ export default function SocietySetupPage({
     contentByDestination.floors = <PremisesPanel societyId={selected.id} kind="floors" />
     contentByDestination.flats = <PremisesPanel societyId={selected.id} kind="flats" />
     contentByDestination.memberships = <MembershipPanel societyId={selected.id} />
+    contentByDestination.residents = <ResidentsPage societyId={selected.id} />
+    contentByDestination['resident-history'] =
+      <ResidentHistoryPage societyId={selected.id} />
+    contentByDestination['directory-privacy'] =
+      <ResidentDirectoryPage societyId={selected.id} section="privacy" />
+    contentByDestination.documents =
+      <ResidentDirectoryPage societyId={selected.id} section="documents" />
+    contentByDestination['charge-rules'] =
+      <InvoicesPage societyId={selected.id} section="rules" canConfigure canGenerate={false} />
+    contentByDestination['billing-cycles'] =
+      <InvoicesPage societyId={selected.id} section="cycles" canConfigure canGenerate={false} />
+  }
+  if (isPlatformAdmin) {
     contentByDestination.permissions =
       <ResourcePanel title="Permissions" path={`${base}/permissions`}
         description="Add an exact role, resource and action grant. Existing grants are preserved."
         submitMethod="PUT"
         fields={[
           { name: 'role', label: 'Role', type: 'select', required: true, options: ['SocietyAdministrator', 'Treasurer', 'CommitteeMember', 'FlatOwner', 'Tenant', 'MaintenanceStaff'] },
-          { name: 'resource', label: 'Resource', required: true },
+          { name: 'resource', label: 'Resource', type: 'select', required: true, options: [
+            'SocietyProfile', 'Building', 'Wing', 'Floor', 'Flat',
+            'SocietyMembership', 'RolePermission', 'Resident',
+            'FamilyMember', 'HouseholdAssignment', 'TenantApprovalRequest',
+            'Ownership', 'Occupancy', 'DirectoryVisibility', 'Document',
+            'ChargeRule', 'BillingCycle', 'Invoice', 'Payment', 'FlatBalance',
+            'FinancialAdjustment', 'Notification', 'NotificationDeliveryFailure',
+            'Dashboard', 'Report',
+          ] },
           { name: 'action', label: 'Action', type: 'select', required: true, options: ['Read', 'Create', 'Update', 'Delete'] },
         ]}
         getPayload={(form, items) => ({
@@ -1084,17 +1223,21 @@ export default function SocietySetupPage({
           ],
         })}
         display={(item) => `${readString(item, 'role')} · ${readString(item, 'resource')} · ${readString(item, 'action')}`} />
-    contentByDestination.residents = <ResidentsPage societyId={selected.id} section="register" />
-    contentByDestination['resident-history'] =
-      <ResidentsPage societyId={selected.id} section="history" />
-    contentByDestination['directory-privacy'] =
-      <ResidentsPage societyId={selected.id} section="privacy" />
-    contentByDestination.documents =
-      <ResidentsPage societyId={selected.id} section="documents" />
-    contentByDestination['charge-rules'] =
-      <InvoicesPage societyId={selected.id} section="rules" canConfigure canGenerate={false} />
-    contentByDestination['billing-cycles'] =
-      <InvoicesPage societyId={selected.id} section="cycles" canConfigure canGenerate={false} />
+  }
+  if (isFlatOwner) {
+    contentByDestination.household =
+      <HouseholdPage societyId={selected.id} />
+  }
+  if (isSocietyAdmin || isFlatOwner) {
+    contentByDestination['tenant-onboarding'] =
+      <TenantOnboardingPage
+        societyId={selected.id}
+        canListAllUnits={isSocietyAdmin}
+        canBulk={isSocietyAdmin}
+      />
+  }
+  if (isCommitteeMember) {
+    contentByDestination['tenant-approvals'] = <TenantApprovalsPage societyId={selected.id} />
   }
   if (isSocietyAdmin || isTreasurer || isFlatOwner) {
     contentByDestination.billing =
@@ -1123,8 +1266,8 @@ export default function SocietySetupPage({
   const navigationItems = getWorkspaceNavigation([...roles], isPlatformAdmin)
     .filter((item) => contentByDestination[item.destination])
   const activeItem = navigationItems.find((item) => item.id === activeDestination) ??
-    navigationItems.find((item) => item.id === 'dashboard') ??
-    navigationItems[0] ?? null
+    navigationItems.find((item) => item.id === 'dashboard' && !item.hidden) ??
+    navigationItems.find((item) => !item.hidden) ?? null
   const activeId = activeItem?.id ?? null
   const activeContent = activeItem ? contentByDestination[activeItem.destination] : null
   const roleSummary = [

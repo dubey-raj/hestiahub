@@ -20,6 +20,18 @@ public sealed record PenaltyPolicyWindow(
 
 public sealed class BillingWorkflows
 {
+    public InvoiceRecipientType RecipientType(Flat flat) =>
+        flat.OccupancyStatus is
+            FlatOccupancyStatus.OccupiedOwner or
+            FlatOccupancyStatus.OccupiedTenant
+            ? InvoiceRecipientType.Person
+            : InvoiceRecipientType.Society;
+
+    public bool RequiresPrimaryResident(Flat flat) =>
+        flat.OccupancyStatus is
+            FlatOccupancyStatus.OccupiedOwner or
+            FlatOccupancyStatus.OccupiedTenant;
+
     public ValidatedChargeRule ValidateChargeRule(CreateChargeRule request)
     {
         if (request is null)

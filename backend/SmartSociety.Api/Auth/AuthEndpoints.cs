@@ -16,6 +16,7 @@ using SmartSociety.Domain.Auditing;
 using SmartSociety.Domain.Societies;
 using SmartSociety.Infrastructure.Persistence;
 using SmartSociety.Infrastructure.Security;
+using SmartSociety.Application.Identity;
 
 namespace SmartSociety.Api.Auth;
 
@@ -42,6 +43,10 @@ public static class AuthEndpoints
             .Produces(StatusCodes.Status200OK).ProducesProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
             .WithMetadata(new AccessAuditMetadata("Login", "Session"));
+        auth.MapPost("/password/change", ChangePassword)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .WithMetadata(new AccessAuditMetadata("ChangePassword", "Account"));
         auth.MapPost("/refresh", Refresh)
             .Produces(StatusCodes.Status200OK).ProducesProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -59,6 +64,16 @@ public static class AuthEndpoints
         }).RequireAuthorization().Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
             .WithMetadata(new AccessAuditMetadata("Read", "Session"));
+
+        app.MapPost(
+                "/api/v1/platform/accounts/{userId}/password/reset",
+                ResetPassword)
+            .RequireAuthorization()
+            .RequireRateLimiting("auth")
+            .Produces(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .WithMetadata(new AccessAuditMetadata(
+                "ResetPassword", "Account"));
     }
 
     private static async Task<IResult> Login(
@@ -70,6 +85,7 @@ public static class AuthEndpoints
         SocietyDbContext db,
         ISocietyAccessReader societyAccess,
         IAuditWriter audit,
+        IAccountCredentialStore credentials,
         TokenSettings settings)
     {
         if (!await IsAntiforgeryValid(context, antiforgery))
@@ -78,17 +94,28 @@ public static class AuthEndpoints
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid antiforgery token.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
+        if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrEmpty(request.Password))
         {
             await AccessAudit.RecordAsync(context, null, "Login", "Session", AuditOutcome.Denied);
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Email and password are required.");
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Username and password are required.");
         }
 
-        var user = await users.FindByEmailAsync(request.Email);
+        var user = await users.FindByNameAsync(request.Username.Trim());
         if (user is null || !(await signIn.CheckPasswordSignInAsync(user, request.Password, true)).Succeeded)
         {
             await AccessAudit.RecordAsync(context, user?.Id, "Login", "Session", AuditOutcome.Denied);
             return Results.Unauthorized();
+        }
+        var credentialState = await credentials.FindAsync(user.Id, context.RequestAborted);
+        if (credentialState?.MustChangePassword == true)
+        {
+            await AccessAudit.RecordAsync(
+                context, user.Id, "Login", "Session", AuditOutcome.Allowed);
+            return Results.Ok(new
+            {
+                passwordChangeRequired = true,
+                username = user.UserName
+            });
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -107,6 +134,77 @@ public static class AuthEndpoints
         SetRefreshCookie(context, rawToken, session.ExpiresAt);
         return await AccessResponse(
             context, user, users, societyAccess, session.Id, settings, now, context.RequestAborted);
+    }
+
+    private static async Task<IResult> ChangePassword(
+        PasswordChangeRequest request,
+        HttpContext context,
+        IAntiforgery antiforgery,
+        IAccountCredentialStore credentials)
+    {
+        if (!await IsAntiforgeryValid(context, antiforgery))
+            return Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "Invalid antiforgery token.");
+        if (string.IsNullOrWhiteSpace(request.Username) ||
+            string.IsNullOrEmpty(request.CurrentPassword) ||
+            string.IsNullOrEmpty(request.NewPassword))
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "Username, current password, and new password are required.");
+        }
+        var changed = await credentials.ChangePasswordAsync(
+            request.Username.Trim(),
+            request.CurrentPassword,
+            request.NewPassword,
+            DateTimeOffset.UtcNow,
+            context.RequestAborted);
+        if (!changed)
+        {
+            await AccessAudit.RecordAsync(
+                context, null, "ChangePassword", "Account", AuditOutcome.Failed);
+            return Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "The current password or new password is invalid.");
+        }
+        await AccessAudit.RecordAsync(
+            context, null, "ChangePassword", "Account", AuditOutcome.Succeeded);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> ResetPassword(
+        string userId,
+        HttpContext context,
+        UserManager<IdentityUser> users,
+        IAccountCredentialStore credentials,
+        AccountWorkflows accountWorkflows)
+    {
+        var actorId = context.User.FindFirstValue("sub");
+        var actor = await users.FindByIdAsync(actorId ?? string.Empty);
+        if (actor is null ||
+            !await users.IsInRoleAsync(actor, SocietyRoleNames.PlatformAdministrator))
+        {
+            await AccessAudit.RecordAsync(
+                context, actorId, "ResetPassword", "Account", AuditOutcome.Denied);
+            return Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: "Platform administrator access is required.");
+        }
+        var temporaryPassword = accountWorkflows.GenerateTemporaryPassword();
+        await credentials.ResetPasswordAsync(
+            userId,
+            actorId!,
+            temporaryPassword,
+            DateTimeOffset.UtcNow,
+            context.RequestAborted);
+        await AccessAudit.RecordAsync(
+            context, actorId, "ResetPassword", "Account", AuditOutcome.Succeeded);
+        return Results.Ok(new
+        {
+            temporaryPassword,
+            passwordChangeRequired = true
+        });
     }
 
     private static async Task<IResult> Refresh(
@@ -264,6 +362,12 @@ public static class AuthEndpoints
         var isPlatformAdmin =
             await users.IsInRoleAsync(user, SocietyRoleNames.PlatformAdministrator);
         var societyRoles = await societyAccess.GetEffectiveRolesAsync(user.Id, cancellationToken);
+        var displayName = await context.RequestServices
+            .GetRequiredService<SocietyDbContext>()
+            .Residents.AsNoTracking()
+            .Where(item => item.UserId == user.Id)
+            .Select(item => item.FullName)
+            .FirstOrDefaultAsync(cancellationToken);
         var expires = now.Add(AccessLifetime);
         var token = new JwtSecurityToken(
             settings.Issuer,
@@ -271,6 +375,8 @@ public static class AuthEndpoints
             [
                 new Claim(JwtRegisteredClaimNames.Sub, user.Id),
                 new Claim("sid", sessionId.ToString()),
+                new Claim("username", user.UserName ?? user.Id),
+                new Claim("display_name", displayName ?? user.UserName ?? user.Id),
                 new Claim("platform_admin", isPlatformAdmin ? "true" : "false"),
                 new Claim("society_roles", JsonSerializer.Serialize(societyRoles))
             ],
@@ -303,5 +409,8 @@ public static class AuthEndpoints
         Path = "/api/v1/auth"
     };
 
-    public sealed record LoginRequest(string Email, string Password);
+    public sealed record LoginRequest(string Username, string Password);
+
+    public sealed record PasswordChangeRequest(
+        string Username, string CurrentPassword, string NewPassword);
 }

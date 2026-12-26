@@ -1,5 +1,12 @@
 # Smart Society frontend
 
+The society workspace uses usernames rather than email addresses for sign-in.
+Newly created and reset accounts are routed through the required password-change
+flow before a session is issued. Society administrators see separate Administration
+and User Management sections, while residents use Person profiles, Household
+assignments, Household members, and Tenant onboarding/approvals rather than separate
+User, Resident, and Occupancy screens.
+
 The frontend supports sign-in, in-memory access tokens, session refresh, sign-out, active
 society selection, society administration, residents and private documents, billing, payments,
 dashboards, reports, exports, and in-app notifications. The frontend uses signed role claims only

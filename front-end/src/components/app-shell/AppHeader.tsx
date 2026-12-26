@@ -3,6 +3,7 @@ import { Avatar, Box, Button, Divider, IconButton, Menu, MenuItem, Stack, Typogr
 import type { PaletteMode } from '@mui/material'
 import { LogOutIcon, MenuTwoIcon } from '../ui/TailAdminIcons'
 import NotificationDropdown from './NotificationDropdown'
+import { useSession } from '../../auth/SessionProvider'
 
 type AppHeaderProps = {
   societyName: string
@@ -16,6 +17,8 @@ type AppHeaderProps = {
   onToggleTheme: () => void
   onNotifications: () => void
   onSignOut: () => void
+  onMyProfile: () => void
+  onChangePassword: () => void
 }
 
 export default function AppHeader({
@@ -30,8 +33,12 @@ export default function AppHeader({
   onToggleTheme,
   onNotifications,
   onSignOut,
+  onMyProfile,
+  onChangePassword,
 }: AppHeaderProps) {
   const [anchor, setAnchor] = useState<null | HTMLElement>(null)
+  const { session } = useSession()
+  const displayName = session?.displayName || session?.username || 'User'
   return (
     <Box component="header" className="workspace-header">
       <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2}>
@@ -71,9 +78,11 @@ export default function AppHeader({
             aria-haspopup="menu"
             aria-expanded={Boolean(anchor)}
           >
-            <Avatar className="workspace-user-avatar">S</Avatar>
+            <Avatar className="workspace-user-avatar">
+              {displayName.charAt(0).toUpperCase()}
+            </Avatar>
             <Box textAlign="left">
-              <Typography className="workspace-user-name">Signed-in user</Typography>
+              <Typography className="workspace-user-name">{displayName}</Typography>
               <Typography className="workspace-user-role" noWrap>{roleSummary}</Typography>
             </Box>
             <span className="workspace-user-chevron" aria-hidden="true">⌄</span>
@@ -86,10 +95,17 @@ export default function AppHeader({
             transformOrigin={{ vertical: 'top', horizontal: 'right' }}
           >
             <Box className="workspace-user-menu-summary">
-              <Typography fontWeight={700}>Signed-in user</Typography>
+              <Typography fontWeight={700}>{displayName}</Typography>
+              <Typography variant="caption" color="text.secondary">{session?.username}</Typography>
               <Typography variant="caption" color="text.secondary">{roleSummary}</Typography>
             </Box>
             <Divider />
+            <MenuItem onClick={() => { setAnchor(null); onMyProfile() }}>
+              My profile
+            </MenuItem>
+            <MenuItem onClick={() => { setAnchor(null); onChangePassword() }}>
+              Change password
+            </MenuItem>
             {showSocietySwitcher && (
               <MenuItem
                 onClick={() => {

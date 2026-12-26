@@ -179,7 +179,7 @@ namespace SmartSocietynet48.Api.Controllers
             var created = await Services.Societies.CreateUserAsync(
                 Actor, RequestAudit.TraceId(Request), societyId,
                 new SocietyUserCreation(
-                    request.Email, request.Password, request.Role,
+                    request.Username, request.Email, request.Role,
                     request.EffectiveFrom, request.EffectiveUntil),
                 cancellationToken);
             return Created(
@@ -226,16 +226,14 @@ namespace SmartSocietynet48.Api.Controllers
             var today = Services.Clock.IndiaToday();
             var items = await Services.Database.QueryAsync<MyFlatRow>(
                 @"SELECT DISTINCT f.""Id"", f.""Identifier"", f.""Type"", f.""Area"",
-                         f.""OccupancyStatus"", o.""EffectiveFrom"" AS ""OwnershipFrom"",
-                         o.""EffectiveUntil"" AS ""OwnershipUntil""
-                  FROM ""Residents"" r
-                  JOIN ""Ownerships"" o ON o.""ResidentId"" = r.""Id""
-                    AND o.""SocietyId"" = r.""SocietyId""
-                  JOIN ""Flats"" f ON f.""Id"" = o.""FlatId""
-                    AND f.""SocietyId"" = r.""SocietyId""
-                  WHERE r.""SocietyId"" = @SocietyId AND r.""UserId"" = @UserId
-                    AND r.""Status"" = 'Active' AND o.""EffectiveFrom"" <= @Today
-                    AND (o.""EffectiveUntil"" IS NULL OR o.""EffectiveUntil"" >= @Today)
+                         f.""OccupancyStatus"", h.""EffectiveFrom"" AS ""OwnershipFrom"",
+                         h.""EffectiveUntil"" AS ""OwnershipUntil""
+                  FROM ""HouseholdAssignments"" h
+                  JOIN ""Flats"" f ON f.""Id"" = h.""FlatId""
+                    AND f.""SocietyId"" = h.""SocietyId""
+                  WHERE h.""SocietyId"" = @SocietyId AND h.""AccountId"" = @UserId
+                    AND h.""EffectiveFrom"" <= @Today
+                    AND (h.""EffectiveUntil"" IS NULL OR h.""EffectiveUntil"" >= @Today)
                   ORDER BY f.""Identifier"", f.""Id""",
                 new { SocietyId = societyId, UserId = Actor, Today = today },
                 cancellationToken);
@@ -412,6 +410,30 @@ namespace SmartSocietynet48.Api.Controllers
             return Request.CreateResponse(HttpStatusCode.OK, result);
         }
 
+        [HttpPatch]
+        [Route("{societyId:guid}/flats/{flatId:guid}/status")]
+        [Authorize]
+        public async Task<HttpResponseMessage> UpdateFlatStatus(
+            Guid societyId,
+            Guid flatId,
+            FlatStatusRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "Flat", "Update", flatId, cancellationToken))
+                return NotFoundWithAudit(
+                    "ChangeUnitStatus", "Flat", societyId, flatId);
+            var result = await Services.Societies.UpdateFlatStatusAsync(
+                Actor,
+                RequestAudit.TraceId(Request),
+                societyId,
+                flatId,
+                request.Status,
+                request.Reason,
+                cancellationToken);
+            return Request.CreateResponse(HttpStatusCode.OK, result);
+        }
+
         [HttpGet]
         [Route("{societyId:guid}/memberships")]
         [Authorize]
@@ -441,6 +463,36 @@ namespace SmartSocietynet48.Api.Controllers
                     request.EffectiveUntil, cancellationToken),
                 "/api/v1/societies/" + societyId + "/memberships",
                 cancellationToken);
+        }
+
+        [HttpPatch]
+        [Route("{societyId:guid}/memberships/{membershipId:guid}")]
+        [Authorize]
+        public async Task<HttpResponseMessage> UpdateMembership(
+            Guid societyId,
+            Guid membershipId,
+            MembershipUpdateRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId,
+                    "SocietyMembership",
+                    "Update",
+                    membershipId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Update", "SocietyMembership", societyId, membershipId);
+            var result = await Services.Societies.UpdateMembershipAsync(
+                Actor,
+                RequestAudit.TraceId(Request),
+                societyId,
+                membershipId,
+                request.Role,
+                request.EffectiveFrom,
+                request.EffectiveUntil,
+                cancellationToken);
+            AuditAllowed("Update", "SocietyMembership", societyId, membershipId);
+            return Request.CreateResponse(HttpStatusCode.OK, result);
         }
 
         [HttpGet]
@@ -547,8 +599,8 @@ namespace SmartSocietynet48.Api.Controllers
 
     public sealed class CreateSocietyUserRequest
     {
+        public string Username { get; set; }
         public string Email { get; set; }
-        public string Password { get; set; }
         public string Role { get; set; }
         public CivilDate EffectiveFrom { get; set; }
         public CivilDate? EffectiveUntil { get; set; }
@@ -557,6 +609,12 @@ namespace SmartSocietynet48.Api.Controllers
     public sealed class NameRequest
     {
         public string Name { get; set; }
+    }
+
+    public sealed class FlatStatusRequest
+    {
+        public string Status { get; set; }
+        public string Reason { get; set; }
     }
 
     public sealed class WingRequest
@@ -585,6 +643,13 @@ namespace SmartSocietynet48.Api.Controllers
     public sealed class MembershipRequest
     {
         public string UserId { get; set; }
+        public string Role { get; set; }
+        public CivilDate EffectiveFrom { get; set; }
+        public CivilDate? EffectiveUntil { get; set; }
+    }
+
+    public sealed class MembershipUpdateRequest
+    {
         public string Role { get; set; }
         public CivilDate EffectiveFrom { get; set; }
         public CivilDate? EffectiveUntil { get; set; }

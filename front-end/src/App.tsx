@@ -13,7 +13,7 @@ import {
 import type { PaletteMode } from '@mui/material'
 import SignInPage from './auth/SignInPage'
 import SocietySelection from './auth/SocietySelection'
-import { describeRequestError, useSession } from './auth/SessionProvider'
+import { describeRequestError, rolesForSociety, useSession } from './auth/SessionProvider'
 import SocietySetupPage from './features/societies/SocietySetupPage'
 import type { SocietySelectionItem } from './features/societies/SocietySetupPage'
 import { createAppTheme } from './theme/AppTheme'
@@ -57,7 +57,10 @@ function App() {
   }, [page])
 
   const theme = useMemo(() => createAppTheme(mode), [mode])
-  const workspaceActive = status === 'signed-in' &&
+  const selectedSocietyAuthorized = managedSociety == null ||
+    session?.isPlatformAdmin === true ||
+    rolesForSociety(session, managedSociety.id).length > 0
+  const workspaceActive = status === 'signed-in' && selectedSocietyAuthorized &&
     (session?.isPlatformAdmin === true || managedSociety !== undefined && managedSociety !== null)
 
   async function handleSignOut() {
@@ -157,6 +160,13 @@ function App() {
                   onToggleTheme={() => setMode((current) => (current === 'light' ? 'dark' : 'light'))}
                   onSignOut={handleSignOut}
                   signingOut={signingOut}
+                />
+              ) : !selectedSocietyAuthorized ? (
+                <PageState
+                  kind="error"
+                  title="Society access unavailable"
+                  message="Your account is not authorized for a workspace destination in this society."
+                  action={<Button color="inherit" onClick={() => setManagedSociety(undefined)}>Choose a society</Button>}
                 />
               ) : (
                 <SocietySelection

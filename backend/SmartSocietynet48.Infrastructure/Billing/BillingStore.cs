@@ -150,10 +150,14 @@ namespace SmartSocietynet48.Infrastructure.Billing
                 @"INSERT INTO ""Invoices""
                   (""Id"", ""SocietyId"", ""FlatId"", ""CycleId"", ""InvoiceGroup"",
                    ""IssueDate"", ""DueDate"", ""Status"", ""Subtotal"", ""TaxTotal"",
-                   ""Total"", ""Currency"", ""CreatedAt"", ""CreatedBy"")
+                   ""Total"", ""Currency"", ""CreatedAt"", ""CreatedBy"",
+                   ""RecipientType"", ""RecipientName"", ""RecipientPersonProfileId"",
+                   ""RecipientAssignmentId"", ""RecipientResolvedAt"")
                   VALUES (@Id, @SocietyId, @FlatId, @CycleId, @InvoiceGroup,
                           @IssueDate, @DueDate, @Status, @Subtotal, @TaxTotal,
-                          @Total, @Currency, @CreatedAt, @CreatedBy)",
+                          @Total, @Currency, @CreatedAt, @CreatedBy, @RecipientType,
+                          @RecipientName, @RecipientPersonProfileId,
+                          @RecipientAssignmentId, @RecipientResolvedAt)",
                 new
                 {
                     invoice.Id,
@@ -169,7 +173,12 @@ namespace SmartSocietynet48.Infrastructure.Billing
                     invoice.Total,
                     invoice.Currency,
                     invoice.CreatedAt,
-                    CreatedBy = Guid.Parse(invoice.CreatedBy)
+                    CreatedBy = Guid.Parse(invoice.CreatedBy),
+                    RecipientType = invoice.RecipientType.ToString(),
+                    invoice.RecipientName,
+                    invoice.RecipientPersonProfileId,
+                    invoice.RecipientAssignmentId,
+                    invoice.RecipientResolvedAt
                 }, cancellationToken);
             foreach (var line in lines)
                 await ExecuteAsync(
@@ -393,21 +402,7 @@ namespace SmartSocietynet48.Infrastructure.Billing
                   ORDER BY ""Category"", ""Id""",
                 new { InvoiceId = invoiceId, SocietyId = societyId },
                 cancellationToken);
-            var owners = await _database.QueryAsync<string>(
-                @"SELECT r.""FullName""
-                  FROM ""Ownerships"" o
-                  JOIN ""Residents"" r ON r.""Id"" = o.""ResidentId""
-                    AND r.""SocietyId"" = o.""SocietyId""
-                  WHERE o.""SocietyId"" = @SocietyId AND o.""FlatId"" = @FlatId
-                    AND o.""EffectiveFrom"" <= @IssueDate
-                    AND (o.""EffectiveUntil"" IS NULL OR o.""EffectiveUntil"" >= @IssueDate)
-                  ORDER BY r.""FullName""",
-                new
-                {
-                    SocietyId = societyId,
-                    FlatId = invoice.FlatId,
-                    IssueDate = invoice.IssueDate
-                }, cancellationToken);
+            var owners = new List<string> { invoice.RecipientName };
             var penalty = await ProjectAsync(
                 societyId, invoiceId, _clock.IndiaToday(), cancellationToken);
             var originalOutstanding = await OriginalOutstandingAsync(
@@ -597,10 +592,10 @@ namespace SmartSocietynet48.Infrastructure.Billing
                     continue;
                 }
                 var occupantTypes = await _database.QueryAsync<string>(
-                    @"SELECT ""OccupantType"" FROM ""Occupancies""
+                    @"SELECT ""Kind"" FROM ""HouseholdAssignments""
                       WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
-                        AND ""MoveInDate"" <= @End
-                        AND (""MoveOutDate"" IS NULL OR ""MoveOutDate"" >= @Start)",
+                        AND ""EffectiveFrom"" <= @End
+                        AND (""EffectiveUntil"" IS NULL OR ""EffectiveUntil"" >= @Start)",
                     new
                     {
                         SocietyId = societyId,
@@ -609,17 +604,17 @@ namespace SmartSocietynet48.Infrastructure.Billing
                         End = cycle.EndDate
                     }, cancellationToken);
                 var residentCount = await _database.ExecuteScalarAsync<int>(
-                    @"SELECT COUNT(*) FROM (
-                          SELECT ""ResidentId"" FROM ""Occupancies""
-                          WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
-                            AND ""MoveInDate"" <= @End
-                            AND (""MoveOutDate"" IS NULL OR ""MoveOutDate"" >= @Start)
-                          UNION
-                          SELECT ""ResidentId"" FROM ""Ownerships""
-                          WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
-                            AND ""EffectiveFrom"" <= @End
-                            AND (""EffectiveUntil"" IS NULL OR ""EffectiveUntil"" >= @Start)
-                      ) AS residents",
+                    @"SELECT MAX(CASE WHEN h.""Id"" IS NULL THEN 0 ELSE 1 END)
+                             + COUNT_BIG(m.""Id"")
+                      FROM ""HouseholdAssignments"" h
+                      LEFT JOIN ""FamilyMembers"" m
+                        ON m.""HouseholdAssignmentId"" = h.""Id""
+                       AND m.""SocietyId"" = h.""SocietyId""
+                       AND m.""EffectiveFrom"" <= @End
+                       AND (m.""EffectiveUntil"" IS NULL OR m.""EffectiveUntil"" >= @Start)
+                      WHERE h.""SocietyId"" = @SocietyId AND h.""FlatId"" = @FlatId
+                        AND h.""EffectiveFrom"" <= @End
+                        AND (h.""EffectiveUntil"" IS NULL OR h.""EffectiveUntil"" >= @Start)",
                     new
                     {
                         SocietyId = societyId,
@@ -680,6 +675,35 @@ namespace SmartSocietynet48.Infrastructure.Billing
                         "No applicable charge rules.", null));
                     continue;
                 }
+                var societyName = await _database.ExecuteScalarAsync<string>(
+                    @"SELECT ""Name"" FROM ""Societies"" WHERE ""Id"" = @SocietyId",
+                    new { SocietyId = societyId }, cancellationToken);
+                var recipient = await _database.QuerySingleOrDefaultAsync<RecipientRow>(
+                    @"SELECT TOP (1) h.""Id"" AS ""AssignmentId"",
+                             h.""PersonProfileId"", r.""FullName""
+                      FROM ""HouseholdAssignments"" h
+                      JOIN ""Residents"" r ON r.""Id"" = h.""PersonProfileId""
+                        AND r.""SocietyId"" = h.""SocietyId""
+                      WHERE h.""SocietyId"" = @SocietyId AND h.""FlatId"" = @FlatId
+                        AND h.""EffectiveFrom"" <= @AsOf
+                        AND (h.""EffectiveUntil"" IS NULL OR h.""EffectiveUntil"" >= @AsOf)
+                      ORDER BY h.""EffectiveFrom"" DESC",
+                    new
+                    {
+                        SocietyId = societyId,
+                        FlatId = flatId,
+                        AsOf = _clock.IndiaToday().ToDateTime()
+                    }, cancellationToken);
+                if (_workflows.RequiresPrimaryResident(domainFlat))
+                {
+                    if (recipient == null)
+                    {
+                        items.Add(new InvoiceGenerationItem(
+                            flatId, flat.Identifier, "Failed",
+                            "The occupied flat has no active primary resident.", null));
+                        continue;
+                    }
+                }
                 var invoice = new Invoice
                 {
                     Id = Guid.NewGuid(),
@@ -695,7 +719,18 @@ namespace SmartSocietynet48.Infrastructure.Billing
                     Total = subtotal + tax,
                     Currency = "INR",
                     CreatedAt = _clock.UtcNow,
-                    CreatedBy = actorId
+                    CreatedBy = actorId,
+                    RecipientType = _workflows.RecipientType(domainFlat),
+                    RecipientName = recipient == null
+                        ? societyName
+                        : recipient.FullName,
+                    RecipientPersonProfileId = recipient == null
+                        ? null
+                        : (Guid?)recipient.PersonProfileId,
+                    RecipientAssignmentId = recipient == null
+                        ? null
+                        : (Guid?)recipient.AssignmentId,
+                    RecipientResolvedAt = _clock.UtcNow
                 };
                 foreach (var line in lines)
                     line.InvoiceId = invoice.Id;
@@ -1041,7 +1076,10 @@ namespace SmartSocietynet48.Infrastructure.Billing
             var row = await _database.QuerySingleOrDefaultAsync<InvoiceRow>(
                 @"SELECT ""Id"", ""SocietyId"", ""FlatId"", ""CycleId"", ""InvoiceGroup"",
                          ""IssueDate"", ""DueDate"", ""Status"", ""Subtotal"", ""TaxTotal"",
-                         ""Total"", ""Currency"", ""CreatedAt"", LOWER(CONVERT(nvarchar(36), ""CreatedBy"")) AS ""CreatedBy""
+                         ""Total"", ""Currency"", ""CreatedAt"",
+                         LOWER(CONVERT(nvarchar(36), ""CreatedBy"")) AS ""CreatedBy"",
+                         ""RecipientType"", ""RecipientName"", ""RecipientPersonProfileId"",
+                         ""RecipientAssignmentId"", ""RecipientResolvedAt""
                   FROM ""Invoices"" WHERE ""Id"" = @InvoiceId AND ""SocietyId"" = @SocietyId",
                 new { InvoiceId = invoiceId, SocietyId = societyId },
                 cancellationToken);
@@ -1178,7 +1216,13 @@ namespace SmartSocietynet48.Infrastructure.Billing
                 Total = row.Total,
                 Currency = row.Currency,
                 CreatedAt = row.CreatedAt,
-                CreatedBy = row.CreatedBy
+                CreatedBy = row.CreatedBy,
+                RecipientType = (InvoiceRecipientType)Enum.Parse(
+                    typeof(InvoiceRecipientType), row.RecipientType),
+                RecipientName = row.RecipientName,
+                RecipientPersonProfileId = row.RecipientPersonProfileId,
+                RecipientAssignmentId = row.RecipientAssignmentId,
+                RecipientResolvedAt = row.RecipientResolvedAt
             };
         }
 
@@ -1236,6 +1280,13 @@ namespace SmartSocietynet48.Infrastructure.Billing
             public string CreatedBy { get; set; }
         }
 
+        private sealed class RecipientRow
+        {
+            public Guid AssignmentId { get; set; }
+            public Guid PersonProfileId { get; set; }
+            public string FullName { get; set; }
+        }
+
         private sealed class BillingCycleRow
         {
             public Guid Id { get; set; }
@@ -1264,6 +1315,11 @@ namespace SmartSocietynet48.Infrastructure.Billing
             public string Currency { get; set; }
             public DateTimeOffset CreatedAt { get; set; }
             public string CreatedBy { get; set; }
+            public string RecipientType { get; set; }
+            public string RecipientName { get; set; }
+            public Guid? RecipientPersonProfileId { get; set; }
+            public Guid? RecipientAssignmentId { get; set; }
+            public DateTimeOffset RecipientResolvedAt { get; set; }
         }
 
         private sealed class InvoiceContextRow

@@ -1,4 +1,5 @@
 using SmartSociety.Application.Infrastructure;
+using SmartSociety.Application.Identity;
 using SmartSociety.Domain.Societies;
 
 namespace SmartSociety.Application.Societies;
@@ -49,6 +50,8 @@ public sealed class SocietyWorkflows(IClock clock)
             throw new ArgumentNullException(nameof(request));
         }
 
+        var accounts = new AccountWorkflows();
+        var prefix = accounts.NormalizePrefix(request.Prefix);
         ValidateText(request.Name, nameof(request.Name), 200);
         ValidateText(request.Address, nameof(request.Address), 1000);
         ValidateText(
@@ -57,6 +60,7 @@ public sealed class SocietyWorkflows(IClock clock)
             100);
         return request with
         {
+            Prefix = prefix,
             Name = request.Name.Trim(),
             Address = request.Address.Trim(),
             FinancialYearDefinition = request.FinancialYearDefinition.Trim()
@@ -71,12 +75,8 @@ public sealed class SocietyWorkflows(IClock clock)
             throw new ArgumentNullException(nameof(request));
         }
 
-        ValidateText(request.Email, nameof(request.Email), 256);
-        if (string.IsNullOrWhiteSpace(request.Password))
-        {
-            throw new ArgumentException(
-                "The password is required.", nameof(request));
-        }
+        var username = new AccountWorkflows().NormalizeUsername(request.Username);
+        ValidateOptionalText(request.Email, nameof(request.Email), 256);
         if (!SocietyRoleNames.Assignable.Contains(request.Role))
         {
             throw new SocietyValidationException(
@@ -93,7 +93,11 @@ public sealed class SocietyWorkflows(IClock clock)
             throw new SocietyValidationException("A user identifier is required.");
         }
 
-        return request with { Email = request.Email.Trim() };
+        return request with
+        {
+            Username = username,
+            Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email?.Trim()
+        };
     }
 
     public void ValidateInitialAdministrator(string email, string password)
@@ -239,10 +243,13 @@ public sealed class SocietyWorkflows(IClock clock)
             ("Wing", ["Read", "Create"]),
             ("Floor", ["Read", "Create"]),
             ("Flat", ["Read", "Create", "Update"]),
-            ("SocietyMembership", ["Read", "Create"]),
+            ("SocietyMembership", ["Read", "Create", "Update"]),
             ("RolePermission", ["Read", "Update"]),
             ("Resident", ["Read", "Create", "Update"]),
             ("FamilyMember", ["Read", "Create"]),
+            ("HouseholdAssignment", ["Read", "Create", "Update"]),
+            ("HouseholdMember", ["Read", "Create", "Update", "Delete"]),
+            ("TenantApprovalRequest", ["Read", "Create"]),
             ("Ownership", ["Read", "Create"]),
             ("Occupancy", ["Read", "Create"]),
             ("DirectoryVisibility", ["Read", "Update"]),
@@ -284,7 +291,20 @@ public sealed class SocietyWorkflows(IClock clock)
             new(SocietyRoleNames.FlatOwner, "MyFlat", "Read"),
             new(SocietyRoleNames.FlatOwner, "Notification", "Read"),
             new(SocietyRoleNames.FlatOwner, "Dashboard", "Read"),
+            new(SocietyRoleNames.FlatOwner, "HouseholdAssignment", "Read"),
+            new(SocietyRoleNames.FlatOwner, "HouseholdMember", "Read"),
+            new(SocietyRoleNames.FlatOwner, "HouseholdMember", "Create"),
+            new(SocietyRoleNames.FlatOwner, "HouseholdMember", "Update"),
+            new(SocietyRoleNames.FlatOwner, "HouseholdMember", "Delete"),
+            new(SocietyRoleNames.FlatOwner, "TenantApprovalRequest", "Create"),
             new(SocietyRoleNames.Tenant, "Notification", "Read"),
+            new(SocietyRoleNames.Tenant, "HouseholdAssignment", "Read"),
+            new(SocietyRoleNames.Tenant, "HouseholdMember", "Read"),
+            new(SocietyRoleNames.CommitteeMember, "HouseholdAssignment", "Read"),
+            new(SocietyRoleNames.CommitteeMember, "HouseholdMember", "Read"),
+            new(SocietyRoleNames.CommitteeMember, "TenantApprovalRequest", "Read"),
+            new(SocietyRoleNames.CommitteeMember, "TenantApprovalRequest", "Create"),
+            new(SocietyRoleNames.CommitteeMember, "TenantApprovalRequest", "Decide"),
             new(SocietyRoleNames.CommitteeMember, "Notification", "Read"),
             new(SocietyRoleNames.MaintenanceStaff, "Notification", "Read")
         ]);
@@ -298,6 +318,13 @@ public sealed class SocietyWorkflows(IClock clock)
             throw new SocietyValidationException(
                 $"{name} is required and cannot exceed {maxLength} characters.");
         }
+    }
+
+    private static void ValidateOptionalText(string? value, string name, int maxLength)
+    {
+        if (value is not null && value.Trim().Length > maxLength)
+            throw new SocietyValidationException(
+                $"{name} cannot exceed {maxLength} characters.");
     }
 
     public int CheckedOffset(int page, int pageSize)

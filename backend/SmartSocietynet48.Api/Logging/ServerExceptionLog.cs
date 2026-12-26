@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using SmartSocietynet48.Api.Auditing;
 
@@ -48,7 +49,7 @@ namespace SmartSocietynet48.Api.Logging
             if (detailed)
             {
                 builder.Append(" exception=");
-                builder.Append(exception);
+                builder.Append(RedactCredentials(exception.ToString()));
             }
             else
             {
@@ -67,7 +68,8 @@ namespace SmartSocietynet48.Api.Logging
                     directory, "server-errors-" + DateTime.UtcNow.ToString("yyyyMMdd") + ".log");
                 var fileLine = detailed
                     ? traceLine
-                    : traceLine + " exception=" + exception;
+                    : traceLine + " exception=" +
+                      RedactCredentials(exception.ToString());
                 lock (FileLock)
                 {
                     File.AppendAllText(
@@ -119,6 +121,17 @@ namespace SmartSocietynet48.Api.Logging
             return string.IsNullOrWhiteSpace(value)
                 ? "-"
                 : value.Replace("\r", string.Empty).Replace("\n", string.Empty);
+        }
+
+        private static string RedactCredentials(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return value;
+            return Regex.Replace(
+                value,
+                "(?i)(password|temporaryPassword|passwordHash)" +
+                "(\\s*[\"']?\\s*[:=]\\s*[\"']?)[^\\s,;&}]+",
+                "$1$2[REDACTED]");
         }
 
         private static readonly object FileLock = new object();

@@ -27,6 +27,8 @@ using SmartSociety.Infrastructure.Persistence;
 using SmartSociety.Infrastructure;
 using SmartSociety.Infrastructure.Auditing;
 using SmartSociety.Infrastructure.Security;
+using SmartSociety.Infrastructure.Identity;
+using SmartSociety.Application.Identity;
 using SmartSociety.Infrastructure.Finance;
 using SmartSociety.Application.Finance;
 using SmartSociety.Application.Societies;
@@ -295,6 +297,8 @@ builder.Services.AddSingleton<IClock>(
     services => services.GetRequiredService<InfrastructureClock>());
 builder.Services.AddSingleton<SocietyWorkflows>();
 builder.Services.AddSingleton<ResidentWorkflows>();
+builder.Services.AddSingleton<AccountWorkflows>();
+builder.Services.AddSingleton<HouseholdWorkflows>();
 builder.Services.AddSingleton<DocumentWorkflows>();
 builder.Services.AddSingleton<BillingWorkflows>();
 builder.Services.AddSingleton<PaymentWorkflows>();
@@ -319,7 +323,12 @@ builder.Services.AddScoped<IFinancialTransaction>(
 builder.Services.AddScoped<IPenaltyCalculator, PenaltyCalculator>();
 builder.Services.AddScoped<IInvoicePaymentRequestService, InvoicePaymentRequestService>();
 builder.Services.AddScoped<ISocietyService, SocietyService>();
-builder.Services.AddScoped<IResidentService, ResidentService>();
+builder.Services.AddScoped<IAccountCredentialStore, AccountCredentialStore>();
+builder.Services.AddScoped<ResidentService>();
+builder.Services.AddScoped<IResidentService>(services =>
+    services.GetRequiredService<ResidentService>());
+builder.Services.AddScoped<ITenantApprovalService>(services =>
+    services.GetRequiredService<ResidentService>());
 builder.Services.AddScoped<IDocumentStore, DocumentStore>();
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
 builder.Services.AddScoped<IInvoiceNotifications, InvoiceNotifications>();

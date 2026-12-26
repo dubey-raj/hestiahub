@@ -5,6 +5,7 @@ using SmartSociety.Application.Billing;
 using SmartSociety.Application.Documents;
 using SmartSociety.Application.Finance;
 using SmartSociety.Application.Infrastructure;
+using SmartSociety.Application.Identity;
 using SmartSociety.Application.Notifications;
 using SmartSociety.Application.Payments;
 using SmartSociety.Application.Reports;
@@ -42,6 +43,8 @@ namespace SmartSocietynet48.Api.Infrastructure
             Audit = new DatabaseAuditWriter(Database);
             SocietyWorkflows = new SocietyWorkflows(Clock);
             ResidentWorkflows = new ResidentWorkflows();
+            AccountWorkflows = new AccountWorkflows();
+            HouseholdWorkflows = new HouseholdWorkflows();
             DocumentWorkflows = new DocumentWorkflows();
             BillingWorkflows = new BillingWorkflows();
             PaymentWorkflows = new PaymentWorkflows();
@@ -55,7 +58,8 @@ namespace SmartSocietynet48.Api.Infrastructure
             Societies = new SocietyStore(
                 Database, Audit, Clock, SocietyWorkflows);
             Residents = new ResidentStore(
-                Database, Audit, Clock, ResidentWorkflows);
+                Database, Audit, Clock, ResidentWorkflows, AccountWorkflows,
+                HouseholdWorkflows);
             Documents = new DocumentStore(
                 Database, Audit, Clock, DocumentWorkflows, settings.DocumentRoot);
             Billing = new BillingStore(
@@ -81,6 +85,8 @@ namespace SmartSocietynet48.Api.Infrastructure
         public SmartSociety.Application.Auditing.IAuditWriter Audit { get; private set; }
         public SocietyWorkflows SocietyWorkflows { get; private set; }
         public ResidentWorkflows ResidentWorkflows { get; private set; }
+        public AccountWorkflows AccountWorkflows { get; private set; }
+        public HouseholdWorkflows HouseholdWorkflows { get; private set; }
         public DocumentWorkflows DocumentWorkflows { get; private set; }
         public BillingWorkflows BillingWorkflows { get; private set; }
         public PaymentWorkflows PaymentWorkflows { get; private set; }

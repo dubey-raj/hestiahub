@@ -12,9 +12,11 @@ type SignInPageProps = {
 
 function SignInPage({ onBack }: SignInPageProps) {
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const { signIn } = useSession()
-  const [email, setEmail] = useState('')
+  const { signIn, changePassword } = useSession()
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [forcedUsername, setForcedUsername] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -27,10 +29,32 @@ function SignInPage({ onBack }: SignInPageProps) {
     setBusy(true)
     setError(null)
     try {
-      await signIn(email, password)
-      setPassword('')
+      const requiredUsername = await signIn(username, password)
+      if (requiredUsername) {
+        setForcedUsername(requiredUsername)
+      } else {
+        setPassword('')
+      }
     } catch (reason) {
       setPassword('')
+      setError(describeRequestError(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function replacePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!forcedUsername) return
+    setBusy(true)
+    setError(null)
+    try {
+      await changePassword(forcedUsername, password, newPassword)
+      await signIn(forcedUsername, newPassword)
+      setForcedUsername(null)
+      setPassword('')
+      setNewPassword('')
+    } catch (reason) {
       setError(describeRequestError(reason))
     } finally {
       setBusy(false)
@@ -62,35 +86,63 @@ function SignInPage({ onBack }: SignInPageProps) {
       >
         {error && <PageState kind="error" message={error} />}
 
-        <Stack component="form" spacing={2.5} onSubmit={submit} className="signin-form">
-          <TextField
-            id="signin-email"
-            label="Email address"
-            type="email"
-            autoComplete="username"
-            fullWidth
-            required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            disabled={busy}
-          />
-          <TextField
-            id="signin-password"
-            label="Password"
-            type="password"
-            autoComplete="current-password"
-            fullWidth
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            disabled={busy}
-          />
-          <FormActions align="flex-start">
-            <Button type="submit" variant="contained" size="large" fullWidth disabled={busy}>
-              {busy ? 'Signing in...' : 'Sign in'}
-            </Button>
-          </FormActions>
-        </Stack>
+        {forcedUsername ? (
+          <Stack
+            component="form"
+            spacing={2.5}
+            onSubmit={replacePassword}
+            className="signin-form"
+          >
+            <Typography color="text.secondary">
+              Replace the temporary password for <strong>{forcedUsername}</strong>.
+            </Typography>
+            <TextField
+              id="signin-new-password"
+              label="New password"
+              type="password"
+              autoComplete="new-password"
+              fullWidth
+              required
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              disabled={busy}
+            />
+            <FormActions align="flex-start">
+              <Button type="submit" variant="contained" size="large" fullWidth disabled={busy}>
+                {busy ? 'Updating password...' : 'Set new password and sign in'}
+              </Button>
+            </FormActions>
+          </Stack>
+        ) : (
+          <Stack component="form" spacing={2.5} onSubmit={submit} className="signin-form">
+            <TextField
+              id="signin-username"
+              label="Username"
+              autoComplete="username"
+              fullWidth
+              required
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              disabled={busy}
+            />
+            <TextField
+              id="signin-password"
+              label="Password"
+              type="password"
+              autoComplete="current-password"
+              fullWidth
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              disabled={busy}
+            />
+            <FormActions align="flex-start">
+              <Button type="submit" variant="contained" size="large" fullWidth disabled={busy}>
+                {busy ? 'Signing in...' : 'Sign in'}
+              </Button>
+            </FormActions>
+          </Stack>
+        )}
       </SectionCard>
     </Box>
   )

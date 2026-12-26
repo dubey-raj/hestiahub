@@ -300,16 +300,13 @@ namespace SmartSocietynet48.Infrastructure.Payments
             var where = @"p.""SocietyId"" = @SocietyId";
             if (!privileged)
                 where += @" AND EXISTS (
-                    SELECT 1 FROM ""Ownerships"" o
-                    JOIN ""Residents"" r ON r.""Id"" = o.""ResidentId""
-                      AND r.""SocietyId"" = o.""SocietyId""
-                    WHERE o.""SocietyId"" = p.""SocietyId""
-                      AND o.""FlatId"" = p.""FlatId""
-                      AND r.""UserId"" = @UserId
-                      AND r.""Status"" = 'Active'
-                      AND o.""EffectiveFrom"" <= p.""PaymentDate""
-                      AND (o.""EffectiveUntil"" IS NULL
-                           OR o.""EffectiveUntil"" >= p.""PaymentDate"" ))";
+                    SELECT 1 FROM ""HouseholdAssignments"" h
+                    WHERE h.""SocietyId"" = p.""SocietyId""
+                      AND h.""FlatId"" = p.""FlatId""
+                      AND h.""AccountId"" = @UserId
+                      AND h.""EffectiveFrom"" <= p.""PaymentDate""
+                      AND (h.""EffectiveUntil"" IS NULL
+                           OR h.""EffectiveUntil"" >= p.""PaymentDate"" ))";
             var rows = await _database.QueryAsync<PaymentRow>(
                 @"SELECT p.""Id"", p.""SocietyId"", p.""FlatId"", f.""Identifier"" AS ""FlatIdentifier"",
                          p.""PaymentDate"", p.""Amount"", p.""Currency"", p.""Mode"",
@@ -413,12 +410,12 @@ namespace SmartSocietynet48.Infrastructure.Payments
                 cancellationToken);
             var owners = await _database.QueryAsync<string>(
                 @"SELECT r.""FullName""
-                  FROM ""Ownerships"" o
-                  JOIN ""Residents"" r ON r.""Id"" = o.""ResidentId""
-                    AND r.""SocietyId"" = o.""SocietyId""
-                  WHERE o.""SocietyId"" = @SocietyId AND o.""FlatId"" = @FlatId
-                    AND o.""EffectiveFrom"" <= @PaymentDate
-                    AND (o.""EffectiveUntil"" IS NULL OR o.""EffectiveUntil"" >= @PaymentDate)
+                  FROM ""HouseholdAssignments"" h
+                  JOIN ""Residents"" r ON r.""Id"" = h.""PersonProfileId""
+                    AND r.""SocietyId"" = h.""SocietyId""
+                  WHERE h.""SocietyId"" = @SocietyId AND h.""FlatId"" = @FlatId
+                    AND h.""EffectiveFrom"" <= @PaymentDate
+                    AND (h.""EffectiveUntil"" IS NULL OR h.""EffectiveUntil"" >= @PaymentDate)
                   ORDER BY r.""FullName""",
                 new
                 {
@@ -426,6 +423,8 @@ namespace SmartSocietynet48.Infrastructure.Payments
                     row.FlatId,
                     PaymentDate = row.PaymentDate
                 }, cancellationToken);
+            if (owners.Count == 0)
+                owners = new List<string> { context.SocietyName };
             var allocations = await _database.QueryAsync<ReceiptAllocationRow>(
                 @"SELECT a.""InvoiceId"", LOWER(CONVERT(nvarchar(36), i.""Id"")) AS ""BillNo"",
                          a.""LineAmount"" + a.""TaxAmount"" AS ""Amount"",

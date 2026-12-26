@@ -92,6 +92,20 @@ namespace SmartSocietynet48.Infrastructure.Identity
             return count == 1;
         }
 
+        public Task RevokeAllAsync(
+            string userId, DateTimeOffset revokedAt,
+            CancellationToken cancellationToken)
+        {
+            if (!Guid.TryParse(userId, out var id))
+                return Task.CompletedTask;
+            return _database.ExecuteAsync(
+                @"UPDATE ""RefreshSessions""
+                  SET ""RevokedAt"" = @RevokedAt
+                  WHERE ""UserId"" = @UserId AND ""RevokedAt"" IS NULL",
+                new { UserId = id, RevokedAt = revokedAt },
+                cancellationToken);
+        }
+
         public Task<RefreshSessionRecord> FindByTokenHashAsync(
             string tokenHash, DateTimeOffset asOf, CancellationToken cancellationToken)
         {

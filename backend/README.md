@@ -40,6 +40,19 @@ The backend has two API hosts:
   `SmartSocietynet48.Infrastructure` contains only net48-specific adapters and
   performs no schema migration.
 
+Both hosts implement the same username-based account contract. Society
+registration atomically creates `<society-prefix>_admin`, society role and unit
+accounts use the documented prefix conventions, and email remains optional contact
+data. Newly created or reset accounts require a password change before a normal
+session is issued. The platform reset endpoint returns its generated temporary
+password once and must never write it to audit or application logs.
+
+The feature 009 SQL migration adds credential state, canonical household assignments,
+tenant approval requests, unit prefixes/statuses, and immutable invoice recipient
+snapshots. Apply it through the .NET 10 Infrastructure owner only; the net48 host uses
+the resulting schema through its Dapper stores. Legacy Ownership and Occupancy records
+are migration sources and compatibility projections, not parallel write paths.
+
 Prerequisites for the full solution build are the .NET 10 SDK plus the .NET
 Framework 4.8 targeting/reference support and ASP.NET build support on the
 machine producing the IIS artifact. The existing API can still be restored and

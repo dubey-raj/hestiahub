@@ -78,14 +78,14 @@ namespace SmartSocietynet48.Infrastructure.Notifications
                 @"SELECT DISTINCT LOWER(CONVERT(nvarchar(36), r.""UserId"")) AS ""UserId"",
                          r.""FullName"",
                          COALESCE(NULLIF(LTRIM(RTRIM(r.""Email"")), ''), u.""Email"") AS ""Email""
-                  FROM ""Ownerships"" o
-                  JOIN ""Residents"" r ON r.""Id"" = o.""ResidentId""
-                    AND r.""SocietyId"" = o.""SocietyId""
+                  FROM ""HouseholdAssignments"" h
+                  JOIN ""Residents"" r ON r.""Id"" = h.""PersonProfileId""
+                    AND r.""SocietyId"" = h.""SocietyId""
                   LEFT JOIN ""AspNetUsers"" u ON u.""Id"" = r.""UserId""
-                  WHERE o.""SocietyId"" = @SocietyId AND o.""FlatId"" = @FlatId
+                  WHERE h.""SocietyId"" = @SocietyId AND h.""FlatId"" = @FlatId
                     AND r.""Status"" = 'Active'
-                    AND o.""EffectiveFrom"" <= @Today
-                    AND (o.""EffectiveUntil"" IS NULL OR o.""EffectiveUntil"" >= @Today)",
+                    AND h.""EffectiveFrom"" <= @Today
+                    AND (h.""EffectiveUntil"" IS NULL OR h.""EffectiveUntil"" >= @Today)",
                 new
                 {
                     SocietyId = societyId,

@@ -8,7 +8,8 @@ export type SocietyRole =
   | 'MaintenanceStaff'
 
 export type WorkspaceDestination =
-  | 'initial-administrator'
+  | 'security'
+  | 'account-profile'
   | 'profile'
   | 'buildings'
   | 'wings'
@@ -18,6 +19,9 @@ export type WorkspaceDestination =
   | 'permissions'
   | 'residents'
   | 'resident-history'
+  | 'household'
+  | 'tenant-onboarding'
+  | 'tenant-approvals'
   | 'directory-privacy'
   | 'documents'
   | 'billing'
@@ -38,24 +42,29 @@ export type WorkspaceNavigationItem = {
   audience: readonly SocietyRole[]
   destination: WorkspaceDestination
   mobileState: 'collapse-after-select'
-  group: 'Administration' | 'Records' | 'Finance' | 'Insights'
+  group: 'Administration' | 'User Management' | 'Records' | 'Finance' | 'Insights'
   direct?: boolean
+  hidden?: boolean
 }
 
 const destinations: readonly WorkspaceNavigationItem[] = [
-  { id: 'initial-administrator', label: 'Initial administrator', audience: ['PlatformAdministrator'], destination: 'initial-administrator', mobileState: 'collapse-after-select', group: 'Administration' },
+  { id: 'security', label: 'Change password', audience: ['SocietyAdministrator', 'Treasurer', 'CommitteeMember', 'FlatOwner', 'Tenant', 'MaintenanceStaff'], destination: 'security', mobileState: 'collapse-after-select', group: 'User Management', hidden: true },
+  { id: 'account-profile', label: 'My profile', audience: ['SocietyAdministrator', 'Treasurer', 'CommitteeMember', 'FlatOwner', 'Tenant', 'MaintenanceStaff'], destination: 'account-profile', mobileState: 'collapse-after-select', group: 'User Management', hidden: true },
   { id: 'profile', label: 'Society profile', audience: ['SocietyAdministrator'], destination: 'profile', mobileState: 'collapse-after-select', group: 'Administration' },
   { id: 'buildings', label: 'Buildings', audience: ['SocietyAdministrator'], destination: 'buildings', mobileState: 'collapse-after-select', group: 'Administration' },
   { id: 'wings', label: 'Wings', audience: ['SocietyAdministrator'], destination: 'wings', mobileState: 'collapse-after-select', group: 'Administration' },
   { id: 'floors', label: 'Floors', audience: ['SocietyAdministrator'], destination: 'floors', mobileState: 'collapse-after-select', group: 'Administration' },
-  { id: 'flats', label: 'Flats', audience: ['SocietyAdministrator'], destination: 'flats', mobileState: 'collapse-after-select', group: 'Administration' },
-  { id: 'memberships', label: 'Users and memberships', audience: ['SocietyAdministrator'], destination: 'memberships', mobileState: 'collapse-after-select', group: 'Administration' },
-  { id: 'permissions', label: 'Permissions', audience: ['SocietyAdministrator'], destination: 'permissions', mobileState: 'collapse-after-select', group: 'Administration' },
-  { id: 'residents', label: 'Resident register', audience: ['SocietyAdministrator'], destination: 'residents', mobileState: 'collapse-after-select', group: 'Records' },
-  { id: 'resident-history', label: 'Ownership and occupancy', audience: ['SocietyAdministrator'], destination: 'resident-history', mobileState: 'collapse-after-select', group: 'Records' },
-  { id: 'directory-privacy', label: 'Directory privacy', audience: ['SocietyAdministrator'], destination: 'directory-privacy', mobileState: 'collapse-after-select', group: 'Records' },
+  { id: 'flats', label: 'Units', audience: ['SocietyAdministrator'], destination: 'flats', mobileState: 'collapse-after-select', group: 'Administration' },
+  { id: 'memberships', label: 'Accounts', audience: ['SocietyAdministrator'], destination: 'memberships', mobileState: 'collapse-after-select', group: 'User Management' },
+  { id: 'permissions', label: 'User permissions', audience: ['PlatformAdministrator'], destination: 'permissions', mobileState: 'collapse-after-select', group: 'Administration' },
+  { id: 'residents', label: 'Person profiles', audience: ['SocietyAdministrator'], destination: 'residents', mobileState: 'collapse-after-select', group: 'User Management' },
+  { id: 'resident-history', label: 'Household assignments', audience: ['SocietyAdministrator'], destination: 'resident-history', mobileState: 'collapse-after-select', group: 'User Management' },
+  { id: 'household', label: 'Household members', audience: ['FlatOwner'], destination: 'household', mobileState: 'collapse-after-select', group: 'User Management' },
+  { id: 'tenant-onboarding', label: 'Tenant onboarding', audience: ['SocietyAdministrator', 'FlatOwner'], destination: 'tenant-onboarding', mobileState: 'collapse-after-select', group: 'User Management' },
+  { id: 'tenant-approvals', label: 'Tenant approvals', audience: ['CommitteeMember'], destination: 'tenant-approvals', mobileState: 'collapse-after-select', group: 'User Management' },
+  { id: 'directory-privacy', label: 'Directory privacy', audience: ['SocietyAdministrator'], destination: 'directory-privacy', mobileState: 'collapse-after-select', group: 'User Management' },
   { id: 'documents', label: 'Documents', audience: ['SocietyAdministrator'], destination: 'documents', mobileState: 'collapse-after-select', group: 'Records' },
-  { id: 'my-flats', label: 'My flats', audience: ['FlatOwner'], destination: 'my-flats', mobileState: 'collapse-after-select', group: 'Records' },
+  { id: 'my-flats', label: 'My units', audience: ['FlatOwner'], destination: 'my-flats', mobileState: 'collapse-after-select', group: 'Records' },
   { id: 'charge-rules', label: 'Charge rules', audience: ['SocietyAdministrator'], destination: 'charge-rules', mobileState: 'collapse-after-select', group: 'Finance' },
   { id: 'billing-cycles', label: 'Billing cycles', audience: ['SocietyAdministrator'], destination: 'billing-cycles', mobileState: 'collapse-after-select', group: 'Finance' },
   { id: 'billing', label: 'Invoices', audience: ['SocietyAdministrator', 'Treasurer', 'FlatOwner'], destination: 'billing', mobileState: 'collapse-after-select', group: 'Finance' },
@@ -92,5 +101,7 @@ export function getPlatformNavigation(): readonly WorkspaceNavigationItem[] {
     { id: 'platform-dashboard', label: 'Dashboard', audience: ['PlatformAdministrator'], destination: 'platform-dashboard', mobileState: 'collapse-after-select', group: 'Administration', direct: true },
     { id: 'platform-societies', label: 'Societies', audience: ['PlatformAdministrator'], destination: 'platform-societies', mobileState: 'collapse-after-select', group: 'Administration', direct: true },
     { id: 'platform-register', label: 'Register society', audience: ['PlatformAdministrator'], destination: 'platform-register', mobileState: 'collapse-after-select', group: 'Administration', direct: true },
+    { id: 'security', label: 'Change password', audience: ['PlatformAdministrator'], destination: 'security', mobileState: 'collapse-after-select', group: 'User Management', hidden: true },
+    { id: 'account-profile', label: 'My profile', audience: ['PlatformAdministrator'], destination: 'account-profile', mobileState: 'collapse-after-select', group: 'User Management', hidden: true },
   ]
 }

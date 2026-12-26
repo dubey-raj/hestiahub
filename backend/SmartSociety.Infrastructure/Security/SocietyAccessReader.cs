@@ -42,7 +42,7 @@ public sealed class SocietyAccessReader(
     {
         ArgumentNullException.ThrowIfNull(request);
         request.Validate();
-        var roles =
+        var persistedRoles =
             from membership in db.SocietyMemberships.AsNoTracking()
             join assignment in db.SocietyRoleAssignments.AsNoTracking()
                 on membership.Id equals assignment.MembershipId
@@ -62,9 +62,34 @@ public sealed class SocietyAccessReader(
                 assignment.Role,
                 assignment.EffectiveFrom,
                 assignment.EffectiveUntil);
+        var rows = await persistedRoles.ToListAsync(cancellationToken);
+        if (IsCanonicalResidentResource(request.Resource))
+        {
+            var canonicalGrants = workflows.DefaultSocietyPermissions()
+                .Where(permission =>
+                    permission.Resource == request.Resource &&
+                    permission.Action == request.Action)
+                .Select(permission => permission.Role)
+                .ToHashSet(StringComparer.Ordinal);
+            var implicitRows =
+                from membership in db.SocietyMemberships.AsNoTracking()
+                join assignment in db.SocietyRoleAssignments.AsNoTracking()
+                    on membership.Id equals assignment.MembershipId
+                where membership.UserId == request.UserId &&
+                    membership.SocietyId == request.SocietyId &&
+                    membership.Status == SocietyMembershipStatus.Active &&
+                    canonicalGrants.Contains(assignment.Role)
+                select new SocietyRoleWindow(
+                    membership.SocietyId,
+                    assignment.Role,
+                    assignment.EffectiveFrom,
+                    assignment.EffectiveUntil);
+            rows.AddRange(await implicitRows.ToListAsync(cancellationToken));
+            rows = rows.Distinct().ToList();
+        }
 
         return workflows.ResolveEffectiveRoles(
-            await roles.ToListAsync(cancellationToken));
+            rows);
     }
 
     public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<string>>> GetEffectiveRolesAsync(
@@ -88,4 +113,7 @@ public sealed class SocietyAccessReader(
             await assignments.ToListAsync(cancellationToken));
     }
 
+    private static bool IsCanonicalResidentResource(string resource) =>
+        resource is "HouseholdAssignment" or "HouseholdMember" or
+            "TenantApprovalRequest";
 }

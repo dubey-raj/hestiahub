@@ -65,7 +65,7 @@ export default function MyFlatsPage({ societyId }: { societyId: string }) {
   useEffect(load, [load, attempt])
 
   return (
-    <SectionCard title="My flats" description="Your active ownership records and current flat details.">
+    <SectionCard title="My units" description="Your active household assignments and current unit details.">
       {loading ? (
         <PageState kind="loading" title="Loading flats" message="Fetching your owned flats..." />
       ) : error ? (

@@ -180,12 +180,12 @@ public sealed class PaymentNotifications(
         ArgumentNullException.ThrowIfNull(receiptPdf);
         var today = clock.IndiaToday();
         var recipientRows = await (
-            from ownership in db.Ownerships
-            join resident in db.Residents on new { ownership.ResidentId, ownership.SocietyId }
+            from assignment in db.HouseholdAssignments
+            join resident in db.Residents on new { ResidentId = assignment.PersonProfileId, assignment.SocietyId }
                 equals new { ResidentId = resident.Id, resident.SocietyId }
-            where ownership.SocietyId == societyId && ownership.FlatId == receipt.FlatId &&
-                ownership.EffectiveFrom <= today &&
-                (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= today) &&
+            where assignment.SocietyId == societyId && assignment.FlatId == receipt.FlatId &&
+                assignment.EffectiveFrom <= today &&
+                (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= today) &&
                 resident.UserId != null && resident.Status == ResidentStatus.Active
             select new { UserId = resident.UserId!, resident.FullName })
             .ToListAsync(cancellationToken);
@@ -256,12 +256,12 @@ public sealed class InvoiceNotifications(
         ArgumentNullException.ThrowIfNull(invoice);
         ArgumentNullException.ThrowIfNull(invoicePdf);
         var recipientRows = await (
-            from ownership in db.Ownerships
-            join resident in db.Residents on new { ownership.ResidentId, ownership.SocietyId }
+            from assignment in db.HouseholdAssignments
+            join resident in db.Residents on new { ResidentId = assignment.PersonProfileId, assignment.SocietyId }
                 equals new { ResidentId = resident.Id, resident.SocietyId }
-            where ownership.SocietyId == societyId && ownership.FlatId == invoice.FlatId &&
-                ownership.EffectiveFrom <= invoice.IssueDate &&
-                (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= invoice.IssueDate) &&
+            where assignment.SocietyId == societyId && assignment.FlatId == invoice.FlatId &&
+                assignment.EffectiveFrom <= invoice.IssueDate &&
+                (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= invoice.IssueDate) &&
                 resident.UserId != null && resident.Status == ResidentStatus.Active
             select new { UserId = resident.UserId!, resident.FullName })
             .ToListAsync(cancellationToken);

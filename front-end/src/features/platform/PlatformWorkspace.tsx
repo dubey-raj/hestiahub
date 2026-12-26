@@ -13,6 +13,8 @@ import PageState from '../../components/ui/PageState'
 import SectionCard from '../../components/ui/SectionCard'
 import type { SocietySelectionItem } from '../societies/SocietySetupPage'
 import { RegistrationForm } from '../societies/SocietySetupPage'
+import PasswordChangePage from '../../auth/PasswordChangePage'
+import AccountProfilePage from '../../auth/AccountProfilePage'
 
 type PlatformDashboardData = {
   totalSocieties: number
@@ -98,7 +100,7 @@ export default function PlatformWorkspace({
         <SocietySelection onManage={onOpenSociety} onRegister={() => setActive('platform-register')} embedded />
       )}
       {active === 'platform-register' && (
-        <SectionCard title="Register society" description="Create a society, then open it to provision its first administrator.">
+        <SectionCard title="Register society" description="Create the society and its initial administrator account together.">
           <RegistrationForm
             onCreated={(created) => {
               setAttempt((value) => value + 1)
@@ -107,6 +109,8 @@ export default function PlatformWorkspace({
           />
         </SectionCard>
       )}
+      {active === 'security' && <PasswordChangePage />}
+      {active === 'account-profile' && <AccountProfilePage />}
     </AppShell>
   )
 }

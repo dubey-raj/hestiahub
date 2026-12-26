@@ -126,12 +126,13 @@ public sealed class PaymentService(
                 .Select(item => item.Id).SingleOrDefaultAsync(cancellationToken);
             if (residentId == Guid.Empty)
                 return new PaymentPage([], page, pageSize, 0);
-            query = query.Where(item => db.Ownerships.Any(ownership =>
-                ownership.SocietyId == societyId && ownership.FlatId == item.payment.FlatId &&
-                ownership.ResidentId == residentId &&
-                ownership.EffectiveFrom <= item.payment.PaymentDate &&
-                (ownership.EffectiveUntil == null ||
-                    ownership.EffectiveUntil >= item.payment.PaymentDate)));
+            query = query.Where(item => db.HouseholdAssignments.Any(assignment =>
+                assignment.SocietyId == societyId &&
+                assignment.FlatId == item.payment.FlatId &&
+                assignment.PersonProfileId == residentId &&
+                assignment.EffectiveFrom <= item.payment.PaymentDate &&
+                (assignment.EffectiveUntil == null ||
+                    assignment.EffectiveUntil >= item.payment.PaymentDate)));
         }
         var total = await query.CountAsync(cancellationToken);
         var source = await query.OrderByDescending(item => item.payment.PaymentDate)
@@ -204,29 +205,18 @@ public sealed class PaymentService(
         var society = await db.Societies.AsNoTracking().Where(item => item.Id == societyId)
             .Select(item => new { item.Name, item.Address }).SingleAsync(cancellationToken);
         var ownerNames = await (
-            from ownership in db.Ownerships.AsNoTracking()
+            from assignment in db.HouseholdAssignments.AsNoTracking()
             join resident in db.Residents.AsNoTracking()
-                on new { ownership.ResidentId, ownership.SocietyId }
+                on new { ResidentId = assignment.PersonProfileId, assignment.SocietyId }
                 equals new { ResidentId = resident.Id, resident.SocietyId }
-            where ownership.SocietyId == societyId && ownership.FlatId == payment.FlatId &&
-                ownership.EffectiveFrom <= payment.PaymentDate &&
-                (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= payment.PaymentDate)
+            where assignment.SocietyId == societyId && assignment.FlatId == payment.FlatId &&
+                assignment.EffectiveFrom <= payment.PaymentDate &&
+                (assignment.EffectiveUntil == null || assignment.EffectiveUntil >= payment.PaymentDate)
             orderby resident.FullName
             select resident.FullName).ToListAsync(cancellationToken);
         if (ownerNames.Count == 0)
         {
-            var today = IndiaToday();
-            ownerNames = await (
-                from ownership in db.Ownerships.AsNoTracking()
-                join resident in db.Residents.AsNoTracking()
-                    on new { ownership.ResidentId, ownership.SocietyId }
-                    equals new { ResidentId = resident.Id, resident.SocietyId }
-                where ownership.SocietyId == societyId && ownership.FlatId == payment.FlatId &&
-                    ownership.EffectiveFrom <= today &&
-                    (ownership.EffectiveUntil == null || ownership.EffectiveUntil >= today) &&
-                    resident.Status == ResidentStatus.Active
-                orderby resident.FullName
-                select resident.FullName).ToListAsync(cancellationToken);
+            ownerNames.Add(society.Name);
         }
         var penaltySettlements = await db.PenaltySettlements.AsNoTracking()
             .Where(item => item.SocietyId == societyId && item.PaymentId == payment.Id &&

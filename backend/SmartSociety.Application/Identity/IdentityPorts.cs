@@ -2,6 +2,7 @@ namespace SmartSociety.Application.Identity;
 
 public sealed record IdentityAccount(
     string Id,
+    string Username,
     string? Email,
     bool EmailConfirmed,
     bool LockoutEnabled,
@@ -9,6 +10,7 @@ public sealed record IdentityAccount(
     IReadOnlyList<string> Roles);
 
 public sealed record IdentityUserCreation(
+    string Username,
     string Email,
     string Password,
     IReadOnlyList<string> Roles);
@@ -19,6 +21,9 @@ public interface IIdentityStore
 
     Task<IdentityAccount?> FindByNormalizedEmailAsync(
         string normalizedEmail, CancellationToken cancellationToken);
+
+    Task<IdentityAccount?> FindByNormalizedUsernameAsync(
+        string normalizedUsername, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<string>> GetRolesAsync(string userId, CancellationToken cancellationToken);
 
@@ -32,6 +37,28 @@ public interface IIdentityStore
 
     Task AssignRolesAsync(
         string userId, IReadOnlyList<string> roles, CancellationToken cancellationToken);
+}
+
+public sealed record AccountCredentialStateRecord(
+    string UserId,
+    bool MustChangePassword,
+    DateTimeOffset InitialPasswordIssuedAt,
+    DateTimeOffset? PasswordChangedAt,
+    string? LastResetBy,
+    DateTimeOffset? LastResetAt);
+
+public interface IAccountCredentialStore
+{
+    Task<AccountCredentialStateRecord?> FindAsync(
+        string userId, CancellationToken cancellationToken);
+    Task CreateAsync(
+        AccountCredentialStateRecord state, CancellationToken cancellationToken);
+    Task<bool> ChangePasswordAsync(
+        string username, string currentPassword, string newPassword,
+        DateTimeOffset changedAt, CancellationToken cancellationToken);
+    Task<string> ResetPasswordAsync(
+        string userId, string actorId, string temporaryPassword,
+        DateTimeOffset resetAt, CancellationToken cancellationToken);
 }
 
 public sealed record RefreshSessionRecord(
@@ -66,4 +93,7 @@ public interface ISessionStore
 
     Task<bool> IsActiveAsync(
         Guid sessionId, string userId, DateTimeOffset asOf, CancellationToken cancellationToken);
+
+    Task RevokeAllAsync(
+        string userId, DateTimeOffset revokedAt, CancellationToken cancellationToken);
 }

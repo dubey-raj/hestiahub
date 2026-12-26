@@ -28,6 +28,15 @@ public static class ResidentEndpoints
         root.MapPost("/flats/{flatId:guid}/ownerships", AddOwnership);
         root.MapGet("/flats/{flatId:guid}/occupancies", ListOccupancies);
         root.MapPost("/flats/{flatId:guid}/occupancies", AddOccupancy);
+        root.MapPost("/flats/{flatId:guid}/primary-resident", AssignPrimaryResident);
+        root.MapGet("/flats/{flatId:guid}/household", GetHousehold);
+        root.MapPost("/flats/{flatId:guid}/household/members", AddHouseholdMember);
+        root.MapPatch("/flats/{flatId:guid}/household/members/{memberId:guid}", UpdateHouseholdMember);
+        root.MapDelete("/flats/{flatId:guid}/household/members/{memberId:guid}", RemoveHouseholdMember);
+        root.MapPost("/tenant-requests", SubmitTenantRequest);
+        root.MapPost("/tenant-requests/bulk", SubmitTenantRequests);
+        root.MapGet("/tenant-requests/pending", ListPendingTenantRequests);
+        root.MapPost("/tenant-requests/{requestId:guid}/decision", DecideTenantRequest);
         root.MapGet("/flat-relationships", ListFlatRelationships);
         root.MapGet("/directory-visibility", ListDirectoryRules);
         root.MapPut("/directory-visibility", ReplaceDirectoryRules);
@@ -182,6 +191,113 @@ public static class ResidentEndpoints
                 await residents.ReplaceDirectoryRulesAsync(
                     Actor(context), context.TraceIdentifier, societyId, request.Items, cancellationToken);
                 return Results.NoContent();
+            }, cancellationToken);
+
+    private static Task<IResult> AssignPrimaryResident(
+        Guid societyId, Guid flatId, PrimaryResidentRequest request, HttpContext context,
+        SocietyAuthorization authorization, IResidentService residents,
+        CancellationToken cancellationToken) =>
+        WriteOperation(context, societyId, ResidentResourcePolicy.Assignment, flatId, "Create",
+            authorization, async () => Results.Created(
+                $"/api/v1/societies/{societyId}/flats/{flatId}/household",
+                await residents.AssignPrimaryAsync(
+                    Actor(context), context.TraceIdentifier, societyId, flatId, request,
+                    cancellationToken)), cancellationToken);
+
+    private static Task<IResult> GetHousehold(
+        Guid societyId, Guid flatId, HttpContext context, SocietyAuthorization authorization,
+        ISocietyPermissionReader permissions, IResidentService residents,
+        CancellationToken cancellationToken) =>
+        ReadOperation(context, societyId, ResidentResourcePolicy.HouseholdMember, flatId,
+            authorization, permissions, async _ =>
+                Results.Ok(await residents.GetHouseholdAsync(
+                    societyId, flatId, cancellationToken)), cancellationToken);
+
+    private static Task<IResult> AddHouseholdMember(
+        Guid societyId, Guid flatId, HouseholdMemberRequest request, HttpContext context,
+        SocietyAuthorization authorization, IResidentService residents,
+        CancellationToken cancellationToken) =>
+        WriteOperation(context, societyId, ResidentResourcePolicy.HouseholdMember, flatId,
+            "Create", authorization, async () => Results.Created(
+                $"/api/v1/societies/{societyId}/flats/{flatId}/household/members",
+                await residents.AddHouseholdMemberAsync(
+                    Actor(context), context.TraceIdentifier, societyId, flatId, request,
+                    cancellationToken)), cancellationToken);
+
+    private static Task<IResult> UpdateHouseholdMember(
+        Guid societyId, Guid flatId, Guid memberId, HouseholdMemberRequest request,
+        HttpContext context, SocietyAuthorization authorization, IResidentService residents,
+        CancellationToken cancellationToken) =>
+        WriteOperation(context, societyId, ResidentResourcePolicy.HouseholdMember, flatId,
+            "Update", authorization, async () =>
+            {
+                var result = await residents.UpdateHouseholdMemberAsync(
+                    Actor(context), context.TraceIdentifier, societyId, flatId, memberId,
+                    request, cancellationToken);
+                return result is null
+                    ? await Denied(context, Actor(context), "Update",
+                        ResidentResourcePolicy.HouseholdMember, societyId, memberId)
+                    : Results.Ok(result);
+            }, cancellationToken);
+
+    private static Task<IResult> RemoveHouseholdMember(
+        Guid societyId, Guid flatId, Guid memberId, HttpContext context,
+        SocietyAuthorization authorization, IResidentService residents,
+        CancellationToken cancellationToken) =>
+        WriteOperation(context, societyId, ResidentResourcePolicy.HouseholdMember, flatId,
+            "Delete", authorization, async () =>
+                await residents.RemoveHouseholdMemberAsync(
+                    Actor(context), context.TraceIdentifier, societyId, flatId, memberId,
+                    cancellationToken)
+                    ? Results.NoContent()
+                    : await Denied(context, Actor(context), "Delete",
+                        ResidentResourcePolicy.HouseholdMember, societyId, memberId),
+            cancellationToken);
+
+    private static Task<IResult> SubmitTenantRequest(
+        Guid societyId, TenantApprovalSubmission request, HttpContext context,
+        SocietyAuthorization authorization, ITenantApprovalService approvals,
+        CancellationToken cancellationToken) =>
+        WriteOperation(context, societyId, ResidentResourcePolicy.TenantApproval,
+            societyId, "Create", authorization, async () => Results.Created(
+                $"/api/v1/societies/{societyId}/tenant-requests",
+                await approvals.SubmitTenantAsync(
+                    Actor(context), context.TraceIdentifier, societyId, request,
+                    cancellationToken)), cancellationToken);
+
+    private static Task<IResult> SubmitTenantRequests(
+        Guid societyId, TenantBulkSubmission request, HttpContext context,
+        SocietyAuthorization authorization, ITenantApprovalService approvals,
+        CancellationToken cancellationToken) =>
+        WriteOperation(context, societyId, ResidentResourcePolicy.TenantApproval,
+            societyId, "Create", authorization, async () => Results.Ok(
+                await approvals.SubmitTenantBulkAsync(
+                    Actor(context), context.TraceIdentifier, societyId, request,
+                    cancellationToken)), cancellationToken);
+
+    private static Task<IResult> ListPendingTenantRequests(
+        Guid societyId, HttpContext context, SocietyAuthorization authorization,
+        ISocietyPermissionReader permissions, ITenantApprovalService approvals,
+        CancellationToken cancellationToken) =>
+        ReadOperation(context, societyId, ResidentResourcePolicy.TenantApproval,
+            societyId, authorization, permissions, async _ =>
+                Results.Ok(await approvals.ListPendingAsync(
+                    societyId, cancellationToken)), cancellationToken);
+
+    private static Task<IResult> DecideTenantRequest(
+        Guid societyId, Guid requestId, TenantApprovalDecision request, HttpContext context,
+        SocietyAuthorization authorization, ITenantApprovalService approvals,
+        CancellationToken cancellationToken) =>
+        WriteOperation(context, societyId, ResidentResourcePolicy.TenantApproval,
+            requestId, "Decide", authorization, async () =>
+            {
+                var result = await approvals.DecideAsync(
+                    Actor(context), context.TraceIdentifier, societyId, requestId,
+                    request, cancellationToken);
+                return result is null
+                    ? await Denied(context, Actor(context), "Decide",
+                        ResidentResourcePolicy.TenantApproval, societyId, requestId)
+                    : Results.Ok(result);
             }, cancellationToken);
 
     private static async Task<IResult> UploadDocument(

@@ -44,12 +44,14 @@ function SidebarContent({
 }: Omit<AppSidebarProps, 'mobileOpen' | 'onMobileClose'>) {
   const groups = [...new Set(items.map((item) => item.group))]
     .sort((left, right) => left === 'Insights' ? 1 : right === 'Insights' ? -1 : 0)
-  const directItems = items.filter((item) => item.direct)
+  const visibleItems = items.filter((item) => !item.hidden)
+  const directItems = visibleItems.filter((item) => item.direct)
   const [openGroups, setOpenGroups] = useState(
     () => new Set<WorkspaceNavigationItem['group']>(['Administration']),
   )
   const icons = {
     Administration: LayoutGridIcon,
+    'User Management': UserIcon,
     Records: UserIcon,
     Finance: DollarIcon,
     Insights: TableIcon,
@@ -114,7 +116,7 @@ function SidebarContent({
             className={`workspace-nav-group ${group === 'Insights' ? 'is-insights' : ''}`}
           >
             {(() => {
-              const groupItems = items.filter((item) => item.group === group && !item.direct)
+              const groupItems = visibleItems.filter((item) => item.group === group && !item.direct)
               if (!groupItems.length) return null
               const Icon = icons[group as keyof typeof icons]
               const open = openGroups.has(group)

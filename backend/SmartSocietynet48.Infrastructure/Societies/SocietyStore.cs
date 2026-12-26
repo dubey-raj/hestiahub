@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using SmartSociety.Application.Infrastructure;
+using SmartSociety.Application.Identity;
 using SmartSociety.Application.Societies;
 using SmartSociety.Application.Stores;
 using SmartSociety.Domain.Auditing;
@@ -35,7 +36,8 @@ namespace SmartSocietynet48.Infrastructure.Societies
         public Task<Society> FindAsync(Guid societyId, CancellationToken cancellationToken)
         {
             return _database.QuerySingleOrDefaultAsync<Society>(
-                @"SELECT ""Id"", ""Name"", ""Address"", ""FinancialYearDefinition"", ""Status""
+                @"SELECT ""Id"", ""Name"", ""Prefix"", ""PrefixNormalized"", ""Address"",
+                         ""FinancialYearDefinition"", ""Status""
                   FROM ""Societies"" WHERE ""Id"" = @SocietyId",
                 new { SocietyId = societyId }, cancellationToken);
         }
@@ -94,8 +96,10 @@ namespace SmartSocietynet48.Infrastructure.Societies
         {
             return ExecuteAsync(
                 @"INSERT INTO ""Societies""
-                  (""Id"", ""Name"", ""Address"", ""FinancialYearDefinition"", ""Status"")
-                  VALUES (@Id, @Name, @Address, @FinancialYearDefinition, @Status)",
+                  (""Id"", ""Name"", ""Prefix"", ""PrefixNormalized"", ""Address"",
+                   ""FinancialYearDefinition"", ""Status"")
+                  VALUES (@Id, @Name, @Prefix, @PrefixNormalized, @Address,
+                          @FinancialYearDefinition, @Status)",
                 society, cancellationToken);
         }
 
@@ -129,17 +133,92 @@ namespace SmartSocietynet48.Infrastructure.Societies
             string actorId, SocietyRegistration request, CancellationToken cancellationToken)
         {
             request = _workflows.NormalizeAndValidateRegistration(request);
+            var accounts = new AccountWorkflows();
+            var username = accounts.AdministratorUsername(request.Prefix);
+            var temporaryPassword = accounts.GenerateTemporaryPassword();
             var society = new Society
             {
                 Id = Guid.NewGuid(),
                 Name = request.Name,
+                Prefix = request.Prefix,
+                PrefixNormalized = request.Prefix.ToUpperInvariant(),
                 Address = request.Address,
                 FinancialYearDefinition = request.FinancialYearDefinition,
                 Status = "Active"
             };
-            await AddSocietyAsync(society, cancellationToken);
-            await AuditAsync(actorId, null, "Register", "Society", society.Id, society.Id, cancellationToken);
-            return new SocietyCreated(society.Id, society.Name);
+            var duplicate = await _database.ExecuteScalarAsync<int>(
+                @"SELECT COUNT(*) FROM ""Societies""
+                  WHERE ""PrefixNormalized"" = @PrefixNormalized
+                     OR EXISTS (
+                         SELECT 1 FROM ""AspNetUsers""
+                         WHERE ""NormalizedUserName"" = @Username)",
+                new
+                {
+                    PrefixNormalized = society.PrefixNormalized,
+                    Username = IdentityStore.Normalize(username)
+                }, cancellationToken);
+            if (duplicate != 0)
+                throw new SocietyValidationException(
+                    "The society prefix or default administrator username already exists.");
+
+            await _database.BeginAsync(cancellationToken);
+            try
+            {
+                var userId = Guid.NewGuid().ToString("D");
+                await AddSocietyAsync(society, cancellationToken);
+                await InsertIdentityUserAsync(
+                    userId, username, null, temporaryPassword, cancellationToken);
+                await AddCredentialStateAsync(
+                    userId, true, null, null, _clock.UtcNow, cancellationToken);
+                var membership = new SocietyMembership
+                {
+                    Id = Guid.NewGuid(),
+                    SocietyId = society.Id,
+                    UserId = userId,
+                    Status = SocietyMembershipStatus.Active
+                };
+                await AddMembershipAsync(membership, cancellationToken);
+                await AddRoleAssignmentAsync(new SocietyRoleAssignment
+                {
+                    Id = Guid.NewGuid(),
+                    MembershipId = membership.Id,
+                    Role = SocietyRoleNames.SocietyAdministrator,
+                    EffectiveFrom = _workflows.Today
+                }, cancellationToken);
+                foreach (var permission in _workflows.DefaultSocietyPermissions())
+                {
+                    await _database.ExecuteAsync(
+                        @"INSERT INTO ""RolePermissions""
+                          (""Id"", ""SocietyId"", ""Role"", ""Resource"", ""Action"")
+                          VALUES (@Id, @SocietyId, @Role, @Resource, @Action)",
+                        new
+                        {
+                            Id = Guid.NewGuid(),
+                            SocietyId = society.Id,
+                            permission.Role,
+                            permission.Resource,
+                            permission.Action
+                        }, cancellationToken);
+                }
+                StageAudit(
+                    actorId,
+                    null,
+                    "CreateSocietyWithAdministrator",
+                    "Society",
+                    society.Id,
+                    society.Id);
+                await _database.CommitAsync(cancellationToken);
+                return new SocietyCreated(
+                    society.Id,
+                    society.Name,
+                    new SocietyAdministratorCredential(
+                        userId, username, temporaryPassword, true));
+            }
+            catch
+            {
+                await _database.RollbackAsync(CancellationToken.None);
+                throw;
+            }
         }
 
         public async Task<SocietyPage<SocietyCreated>> ListRegisteredAsync(
@@ -186,7 +265,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
             {
                 var userId = Guid.NewGuid().ToString("D");
                 await InsertIdentityUserAsync(
-                    userId, email.Trim(), password, cancellationToken);
+                    userId, email.Trim(), email.Trim(), password, cancellationToken);
                 var membershipId = Guid.NewGuid();
                 await AddMembershipAsync(new SocietyMembership
                 {
@@ -239,17 +318,30 @@ namespace SmartSocietynet48.Infrastructure.Societies
             CancellationToken cancellationToken)
         {
             request = _workflows.ValidateUserCreation(request, actorId);
-            string passwordError;
-            if (!IdentityPasswordHasher.TryValidatePassword(
-                    request.Password, out passwordError))
-                throw new SocietyValidationException(passwordError);
+            var temporaryPassword = new AccountWorkflows().GenerateTemporaryPassword();
             await RequireSocietyAsync(societyId, cancellationToken);
+            if (request.Role == SocietyRoleNames.SocietyAdministrator ||
+                request.Role == SocietyRoleNames.Treasurer)
+            {
+                var societyPrefix = await _database.ExecuteScalarAsync<string>(
+                    @"SELECT ""Prefix"" FROM ""Societies"" WHERE ""Id"" = @SocietyId",
+                    new { SocietyId = societyId }, cancellationToken);
+                var expected = new AccountWorkflows()
+                    .SocietyRoleUsername(societyPrefix, request.Role);
+                if (!string.Equals(
+                        request.Username,
+                        expected,
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new SocietyValidationException(
+                        "The username for this role must be " + expected + ".");
+            }
             var existing = await _database.ExecuteScalarAsync<int>(
-                @"SELECT COUNT(*) FROM ""AspNetUsers"" WHERE ""NormalizedEmail"" = @Email
-                  AND DATALENGTH(""NormalizedEmail"") = DATALENGTH(@Email)",
-                new { Email = IdentityStore.Normalize(request.Email) }, cancellationToken);
+                @"SELECT COUNT(*) FROM ""AspNetUsers""
+                  WHERE ""NormalizedUserName"" = @Username
+                    AND DATALENGTH(""NormalizedUserName"") = DATALENGTH(@Username)",
+                new { Username = IdentityStore.Normalize(request.Username) }, cancellationToken);
             if (existing != 0)
-                throw new SocietyValidationException("An account with this email already exists.");
+                throw new SocietyValidationException("An account with this username already exists.");
             var canCreate = await _database.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*)
                   FROM ""SocietyMemberships"" m
@@ -278,7 +370,10 @@ namespace SmartSocietynet48.Infrastructure.Societies
             {
                 var userId = Guid.NewGuid().ToString("D");
                 await InsertIdentityUserAsync(
-                    userId, request.Email, request.Password, cancellationToken);
+                    userId, request.Username, request.Email, temporaryPassword,
+                    cancellationToken);
+                await AddCredentialStateAsync(
+                    userId, true, null, null, _clock.UtcNow, cancellationToken);
                 var membershipId = Guid.NewGuid();
                 await AddMembershipAsync(new SocietyMembership
                 {
@@ -299,7 +394,8 @@ namespace SmartSocietynet48.Infrastructure.Societies
                     membershipId, societyId);
                 await _database.CommitAsync(cancellationToken);
                 return new SocietyUserCreated(
-                    userId, membershipId, request.Role, "Active",
+                    userId, request.Username, temporaryPassword,
+                    membershipId, request.Role, "Active",
                     request.EffectiveFrom, request.EffectiveUntil);
             }
             catch
@@ -307,6 +403,70 @@ namespace SmartSocietynet48.Infrastructure.Societies
                 await _database.RollbackAsync(CancellationToken.None);
                 throw;
             }
+        }
+
+        public async Task<MembershipRecord> UpdateMembershipAsync(
+            string actorId,
+            string traceId,
+            Guid societyId,
+            Guid membershipId,
+            string role,
+            CivilDate effectiveFrom,
+            CivilDate? effectiveUntil,
+            CancellationToken cancellationToken)
+        {
+            _workflows.ValidateEffectivePeriod(effectiveFrom, effectiveUntil);
+            if (!SocietyRoleNames.Assignable.Contains(role))
+                throw new SocietyValidationException("The role cannot be assigned.");
+            var membership = await _database.QuerySingleOrDefaultAsync<SocietyMembership>(
+                @"SELECT ""Id"", ""SocietyId"", LOWER(CONVERT(nvarchar(36), ""UserId"")) AS ""UserId"",
+                         ""Status""
+                  FROM ""SocietyMemberships""
+                  WHERE ""Id"" = @MembershipId AND ""SocietyId"" = @SocietyId",
+                new { MembershipId = membershipId, SocietyId = societyId },
+                cancellationToken);
+            if (membership == null)
+                throw new SocietyValidationException("The society account does not exist.");
+            await _database.BeginAsync(cancellationToken);
+            try
+            {
+                await _database.ExecuteAsync(
+                    @"DELETE FROM ""SocietyRoleAssignments""
+                      WHERE ""MembershipId"" = @MembershipId",
+                    new { MembershipId = membershipId }, cancellationToken);
+                await _database.ExecuteAsync(
+                    @"INSERT INTO ""SocietyRoleAssignments""
+                      (""Id"", ""MembershipId"", ""Role"", ""EffectiveFrom"", ""EffectiveUntil"")
+                      VALUES (@Id, @MembershipId, @Role, @EffectiveFrom, @EffectiveUntil)",
+                    new
+                    {
+                        Id = Guid.NewGuid(),
+                        MembershipId = membershipId,
+                        Role = role,
+                        EffectiveFrom = effectiveFrom.ToDateTime(),
+                        EffectiveUntil = effectiveUntil?.ToDateTime()
+                    }, cancellationToken);
+                await _database.ExecuteAsync(
+                    @"UPDATE ""SocietyMemberships"" SET ""Status"" = 'Active'
+                      WHERE ""Id"" = @MembershipId AND ""SocietyId"" = @SocietyId",
+                    new { MembershipId = membershipId, SocietyId = societyId },
+                    cancellationToken);
+                StageAudit(actorId, traceId, "Update", "SocietyMembership",
+                    membershipId, societyId);
+                await _database.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await _database.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+            return new MembershipRecord(
+                membershipId,
+                membership.UserId,
+                role,
+                "Active",
+                effectiveFrom,
+                effectiveUntil);
         }
 
         public Task<SocietyPage<NamedRecord>> ListBuildingsAsync(
@@ -327,9 +487,15 @@ namespace SmartSocietynet48.Infrastructure.Societies
             await RequireSocietyAsync(societyId, cancellationToken);
             var result = new NamedRecord(Guid.NewGuid(), name.Trim());
             await ExecuteAsync(
-                @"INSERT INTO ""Buildings"" (""Id"", ""SocietyId"", ""Name"")
-                  VALUES (@Id, @SocietyId, @Name)",
-                new { result.Id, SocietyId = societyId, result.Name }, cancellationToken);
+                @"INSERT INTO ""Buildings"" (""Id"", ""SocietyId"", ""Name"", ""Prefix"")
+                  VALUES (@Id, @SocietyId, @Name, @Prefix)",
+                new
+                {
+                    result.Id,
+                    SocietyId = societyId,
+                    result.Name,
+                    Prefix = new AccountWorkflows().NormalizePrefix(name)
+                }, cancellationToken);
             await AuditAsync(actorId, traceId, "Create", "Building", result.Id, societyId, cancellationToken);
             return result;
         }
@@ -352,9 +518,17 @@ namespace SmartSocietynet48.Infrastructure.Societies
             await RequireBelongsAsync("Buildings", buildingId, societyId, "The building does not belong to this society.", cancellationToken);
             var result = new WingRecord(Guid.NewGuid(), buildingId, name.Trim());
             await ExecuteAsync(
-                @"INSERT INTO ""Wings"" (""Id"", ""SocietyId"", ""BuildingId"", ""Name"")
-                  VALUES (@Id, @SocietyId, @BuildingId, @Name)",
-                new { result.Id, SocietyId = societyId, result.BuildingId, result.Name },
+                @"INSERT INTO ""Wings""
+                  (""Id"", ""SocietyId"", ""BuildingId"", ""Name"", ""Prefix"")
+                  VALUES (@Id, @SocietyId, @BuildingId, @Name, @Prefix)",
+                new
+                {
+                    result.Id,
+                    SocietyId = societyId,
+                    result.BuildingId,
+                    result.Name,
+                    Prefix = new AccountWorkflows().NormalizePrefix(name)
+                },
                 cancellationToken);
             await AuditAsync(actorId, traceId, "Create", "Wing", result.Id, societyId, cancellationToken);
             return result;
@@ -442,6 +616,37 @@ namespace SmartSocietynet48.Infrastructure.Societies
             var input = _workflows.ValidateFlat(
                 identifier, type, area, parkingCount, usesSharedParking, occupancyStatus);
             await RequireBelongsAsync("Floors", floorId, societyId, "The floor does not belong to this society.", cancellationToken);
+            var existing = await _database.QuerySingleOrDefaultAsync<FlatRecord>(
+                @"SELECT ""Id"", ""FloorId"", ""Identifier"", ""Type"", ""Area"",
+                         ""ParkingCount"", ""UsesSharedParking"", ""OccupancyStatus""
+                  FROM ""Flats""
+                  WHERE ""Id"" = @FlatId AND ""SocietyId"" = @SocietyId",
+                new { FlatId = flatId, SocietyId = societyId },
+                cancellationToken);
+            if (existing != null && existing.OccupancyStatus !=
+                    input.OccupancyStatus.ToString())
+            {
+                var activeKind = await _database.QuerySingleOrDefaultAsync<string>(
+                    @"SELECT TOP (1) ""Kind""
+                      FROM ""HouseholdAssignments""
+                      WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
+                        AND ""EffectiveUntil"" IS NULL",
+                    new { SocietyId = societyId, FlatId = flatId },
+                    cancellationToken);
+                var occupied =
+                    input.OccupancyStatus == FlatOccupancyStatus.OccupiedOwner ||
+                    input.OccupancyStatus == FlatOccupancyStatus.OccupiedTenant;
+                if ((occupied && activeKind == null) ||
+                    (!occupied && activeKind != null) ||
+                    (input.OccupancyStatus == FlatOccupancyStatus.OccupiedOwner &&
+                        activeKind != "Owner") ||
+                    (input.OccupancyStatus == FlatOccupancyStatus.OccupiedTenant &&
+                        activeKind != "Tenant"))
+                {
+                    throw new SocietyValidationException(
+                        "The requested unit status conflicts with the active primary assignment.");
+                }
+            }
             var updated = await _database.ExecuteAsync(
                 @"UPDATE ""Flats"" SET ""FloorId"" = @FloorId, ""Identifier"" = @Identifier,
                     ""Type"" = @Type, ""Area"" = @Area, ""ParkingCount"" = @ParkingCount,
@@ -465,6 +670,89 @@ namespace SmartSocietynet48.Infrastructure.Societies
             return new FlatRecord(
                 flatId, floorId, input.Identifier, input.Type, input.Area,
                 input.ParkingCount, input.UsesSharedParking, input.OccupancyStatus.ToString());
+        }
+
+        public async Task<FlatRecord> UpdateFlatStatusAsync(
+            string actorId,
+            string traceId,
+            Guid societyId,
+            Guid flatId,
+            string status,
+            string reason,
+            CancellationToken cancellationToken)
+        {
+            _workflows.ValidateText(reason, "reason", 500);
+            FlatOccupancyStatus parsed;
+            if (!Enum.TryParse(status, true, out parsed) ||
+                !Enum.IsDefined(typeof(FlatOccupancyStatus), parsed))
+                throw new SocietyValidationException("The unit status is invalid.");
+            var flat = await _database.QuerySingleOrDefaultAsync<FlatRecord>(
+                @"SELECT ""Id"", ""FloorId"", ""Identifier"", ""Type"", ""Area"",
+                         ""ParkingCount"", ""UsesSharedParking"", ""OccupancyStatus""
+                  FROM ""Flats""
+                  WHERE ""Id"" = @FlatId AND ""SocietyId"" = @SocietyId",
+                new { FlatId = flatId, SocietyId = societyId },
+                cancellationToken);
+            if (flat == null)
+                throw new SocietyValidationException("The unit does not exist.");
+            var activeKind = await _database.QuerySingleOrDefaultAsync<string>(
+                @"SELECT TOP (1) ""Kind""
+                  FROM ""HouseholdAssignments""
+                  WHERE ""SocietyId"" = @SocietyId AND ""FlatId"" = @FlatId
+                    AND ""EffectiveUntil"" IS NULL",
+                new { SocietyId = societyId, FlatId = flatId },
+                cancellationToken);
+            var occupied =
+                parsed == FlatOccupancyStatus.OccupiedOwner ||
+                parsed == FlatOccupancyStatus.OccupiedTenant;
+            if (occupied && activeKind == null)
+                throw new SocietyValidationException(
+                    "An occupied unit requires an active primary assignment.");
+            if (!occupied && activeKind != null)
+                throw new SocietyValidationException(
+                    "End the active primary assignment before changing this unit status.");
+            if (parsed == FlatOccupancyStatus.OccupiedOwner && activeKind != "Owner")
+                throw new SocietyValidationException(
+                    "Owner-occupied status requires an owner assignment.");
+            if (parsed == FlatOccupancyStatus.OccupiedTenant && activeKind != "Tenant")
+                throw new SocietyValidationException(
+                    "Tenant-occupied status requires a tenant assignment.");
+            await _database.BeginAsync(cancellationToken);
+            try
+            {
+                await ExecuteAsync(
+                    @"UPDATE ""Flats""
+                      SET ""OccupancyStatus"" = @Status
+                      WHERE ""Id"" = @FlatId AND ""SocietyId"" = @SocietyId",
+                    new
+                    {
+                        FlatId = flatId,
+                        SocietyId = societyId,
+                        Status = parsed.ToString()
+                    }, cancellationToken);
+                StageAudit(
+                    actorId,
+                    traceId,
+                    "ChangeUnitStatus",
+                    "Flat",
+                    flatId,
+                    societyId);
+                await _database.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await _database.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+            return new FlatRecord(
+                flat.Id,
+                flat.FloorId,
+                flat.Identifier,
+                flat.Type,
+                flat.Area,
+                flat.ParkingCount,
+                flat.UsesSharedParking,
+                parsed.ToString());
         }
 
         public Task<SocietyPage<MembershipRecord>> ListMembershipsAsync(
@@ -646,12 +934,12 @@ namespace SmartSocietynet48.Infrastructure.Societies
                       AND m.""Status"" = 'Active' AND a.""EffectiveFrom"" <= @Today
                       AND (a.""EffectiveUntil"" IS NULL OR a.""EffectiveUntil"" >= @Today))";
             return await _database.QueryAsync<UserOptionRecord>(
-                @"SELECT LOWER(CONVERT(nvarchar(36), u.""Id"")) AS ""Id"", COALESCE(u.""Email"", u.""UserName"") AS ""Email""
+                @"SELECT LOWER(CONVERT(nvarchar(36), u.""Id"")) AS ""Id"",
+                         u.""UserName"" AS ""Username"", u.""Email""
                   FROM ""AspNetUsers"" u
-                  WHERE u.""Id"" <> @ActorId
-                    AND (u.""Email"" IS NOT NULL OR u.""UserName"" IS NOT NULL) " +
+                  WHERE u.""Id"" <> @ActorId AND u.""UserName"" IS NOT NULL " +
                   roleFilter +
-                @" ORDER BY COALESCE(u.""Email"", u.""UserName""), u.""Id""
+                @" ORDER BY u.""UserName"", u.""Id""
                   OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY",
                 new
                 {
@@ -722,23 +1010,52 @@ namespace SmartSocietynet48.Infrastructure.Societies
         }
 
         private async Task InsertIdentityUserAsync(
-            string userId, string email, string password, CancellationToken cancellationToken)
+            string userId, string username, string email, string password,
+            CancellationToken cancellationToken)
         {
             await _database.ExecuteAsync(
                 @"INSERT INTO ""AspNetUsers""
                   (""Id"", ""AccessFailedCount"", ""ConcurrencyStamp"", ""Email"", ""EmailConfirmed"",
                    ""LockoutEnabled"", ""NormalizedEmail"", ""NormalizedUserName"", ""PasswordHash"",
                    ""PhoneNumberConfirmed"", ""SecurityStamp"", ""TwoFactorEnabled"", ""UserName"")
-                  VALUES (@Id, 0, @Stamp, @Email, 0, 1, @Normalized, @Normalized,
-                          @PasswordHash, 0, @SecurityStamp, 0, @Email)",
+                  VALUES (@Id, 0, @Stamp, @Email, 0, 1, @NormalizedEmail,
+                          @NormalizedUsername, @PasswordHash, 0, @SecurityStamp, 0,
+                          @Username)",
                 new
                 {
                     Id = Guid.Parse(userId),
                     Stamp = Guid.NewGuid().ToString("N"),
                     Email = email,
-                    Normalized = IdentityStore.Normalize(email),
+                    Username = username,
+                    NormalizedEmail = email == null
+                        ? null
+                        : IdentityStore.Normalize(email),
+                    NormalizedUsername = IdentityStore.Normalize(username),
                     PasswordHash = IdentityPasswordHasher.Hash(password),
                     SecurityStamp = Guid.NewGuid().ToString("D")
+                }, cancellationToken);
+        }
+
+        private Task AddCredentialStateAsync(
+            string userId, bool mustChangePassword, string lastResetBy,
+            DateTimeOffset? lastResetAt, DateTimeOffset initialIssuedAt,
+            CancellationToken cancellationToken)
+        {
+            return _database.ExecuteAsync(
+                @"INSERT INTO ""AccountCredentialStates""
+                  (""UserId"", ""MustChangePassword"", ""InitialPasswordIssuedAt"",
+                   ""PasswordChangedAt"", ""LastResetBy"", ""LastResetAt"")
+                  VALUES (@UserId, @MustChangePassword, @InitialIssuedAt, NULL,
+                          @LastResetBy, @LastResetAt)",
+                new
+                {
+                    UserId = Guid.Parse(userId),
+                    MustChangePassword = mustChangePassword,
+                    InitialIssuedAt = initialIssuedAt,
+                    LastResetBy = lastResetBy == null
+                        ? (Guid?)null
+                        : Guid.Parse(lastResetBy),
+                    LastResetAt = lastResetAt
                 }, cancellationToken);
         }
 
@@ -822,6 +1139,7 @@ namespace SmartSocietynet48.Infrastructure.Societies
         public sealed class UserOptionRecord
         {
             public string Id { get; set; }
+            public string Username { get; set; }
             public string Email { get; set; }
         }
 

@@ -115,8 +115,8 @@ public sealed class BillingResourcePolicy(SocietyDbContext db, IClock clock)
             return false;
         return await (
             from resident in db.Residents.AsNoTracking()
-            join ownership in db.Ownerships.AsNoTracking()
-                on resident.Id equals ownership.ResidentId
+            join ownership in db.HouseholdAssignments.AsNoTracking()
+                on resident.Id equals ownership.PersonProfileId
             where resident.SocietyId == request.SocietyId && resident.UserId == request.UserId &&
                 resident.Status == ResidentStatus.Active &&
                 ownership.SocietyId == request.SocietyId && ownership.FlatId == flatAndDate.FlatId &&

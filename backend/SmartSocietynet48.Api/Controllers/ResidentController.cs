@@ -211,6 +211,182 @@ namespace SmartSocietynet48.Api.Controllers
                 "/occupancies", result);
         }
 
+        [HttpPost]
+        [Route("flats/{flatId:guid}/primary-resident")]
+        [Authorize]
+        public async Task<HttpResponseMessage> AssignPrimaryResident(
+            Guid societyId, Guid flatId, PrimaryResidentRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "HouseholdAssignment", "Create", flatId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Create", "HouseholdAssignment", societyId, flatId);
+            var result = await Services.Residents.AssignPrimaryAsync(
+                Actor, RequestAudit.TraceId(Request), societyId, flatId, request,
+                cancellationToken);
+            return Created(
+                "/api/v1/societies/" + societyId + "/flats/" + flatId +
+                "/household", result);
+        }
+
+        [HttpGet]
+        [Route("flats/{flatId:guid}/household")]
+        [Authorize]
+        public async Task<HttpResponseMessage> Household(
+            Guid societyId, Guid flatId, CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "HouseholdMember", "Read", flatId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Read", "HouseholdMember", societyId, flatId);
+            var result = await Services.Residents.GetHouseholdAsync(
+                societyId, flatId, cancellationToken);
+            AuditAllowed("Read", "HouseholdMember", societyId, flatId);
+            return Request.CreateResponse(HttpStatusCode.OK, result);
+        }
+
+        [HttpPost]
+        [Route("flats/{flatId:guid}/household/members")]
+        [Authorize]
+        public async Task<HttpResponseMessage> AddHouseholdMember(
+            Guid societyId, Guid flatId, HouseholdMemberRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "HouseholdMember", "Create", flatId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Create", "HouseholdMember", societyId, flatId);
+            var result = await Services.Residents.AddHouseholdMemberAsync(
+                Actor, RequestAudit.TraceId(Request), societyId, flatId, request,
+                cancellationToken);
+            return Created(
+                "/api/v1/societies/" + societyId + "/flats/" + flatId +
+                "/household/members", result);
+        }
+
+        [HttpPatch]
+        [Route("flats/{flatId:guid}/household/members/{memberId:guid}")]
+        [Authorize]
+        public async Task<HttpResponseMessage> UpdateHouseholdMember(
+            Guid societyId, Guid flatId, Guid memberId,
+            HouseholdMemberRequest request, CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "HouseholdMember", "Update", flatId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Update", "HouseholdMember", societyId, memberId);
+            var result = await Services.Residents.UpdateHouseholdMemberAsync(
+                Actor, RequestAudit.TraceId(Request), societyId, flatId, memberId,
+                request, cancellationToken);
+            if (result == null)
+                return NotFoundWithAudit(
+                    "Update", "HouseholdMember", societyId, memberId);
+            return Request.CreateResponse(HttpStatusCode.OK, result);
+        }
+
+        [HttpDelete]
+        [Route("flats/{flatId:guid}/household/members/{memberId:guid}")]
+        [Authorize]
+        public async Task<HttpResponseMessage> RemoveHouseholdMember(
+            Guid societyId, Guid flatId, Guid memberId,
+            CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "HouseholdMember", "Delete", flatId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Delete", "HouseholdMember", societyId, memberId);
+            if (!await Services.Residents.RemoveHouseholdMemberAsync(
+                    Actor, RequestAudit.TraceId(Request), societyId, flatId,
+                    memberId, cancellationToken))
+                return NotFoundWithAudit(
+                    "Delete", "HouseholdMember", societyId, memberId);
+            return new HttpResponseMessage(HttpStatusCode.NoContent)
+            {
+                RequestMessage = Request
+            };
+        }
+
+        [HttpPost]
+        [Route("tenant-requests")]
+        [Authorize]
+        public async Task<HttpResponseMessage> SubmitTenantRequest(
+            Guid societyId, TenantApprovalSubmission request,
+            CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "TenantApprovalRequest", "Create", societyId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Create", "TenantApprovalRequest", societyId, societyId);
+            var result = await Services.Residents.SubmitTenantAsync(
+                Actor, RequestAudit.TraceId(Request), societyId, request,
+                cancellationToken);
+            return Created(
+                "/api/v1/societies/" + societyId + "/tenant-requests", result);
+        }
+
+        [HttpPost]
+        [Route("tenant-requests/bulk")]
+        [Authorize]
+        public async Task<HttpResponseMessage> SubmitTenantRequests(
+            Guid societyId, TenantBulkSubmission request,
+            CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "TenantApprovalRequest", "Create", societyId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Create", "TenantApprovalRequest", societyId, societyId);
+            var result = await Services.Residents.SubmitTenantBulkAsync(
+                Actor, RequestAudit.TraceId(Request), societyId, request,
+                cancellationToken);
+            return Request.CreateResponse(HttpStatusCode.OK, result);
+        }
+
+        [HttpGet]
+        [Route("tenant-requests/pending")]
+        [Authorize]
+        public async Task<HttpResponseMessage> PendingTenantRequests(
+            Guid societyId, CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "TenantApprovalRequest", "Read", societyId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Read", "TenantApprovalRequest", societyId, societyId);
+            var result = await Services.Residents.ListPendingAsync(
+                societyId, cancellationToken);
+            AuditAllowed("Read", "TenantApprovalRequest", societyId, societyId);
+            return Request.CreateResponse(HttpStatusCode.OK, result);
+        }
+
+        [HttpPost]
+        [Route("tenant-requests/{requestId:guid}/decision")]
+        [Authorize]
+        public async Task<HttpResponseMessage> DecideTenantRequest(
+            Guid societyId, Guid requestId, TenantApprovalDecision request,
+            CancellationToken cancellationToken)
+        {
+            if (!await IsAuthorizedAsync(
+                    societyId, "TenantApprovalRequest", "Decide", requestId,
+                    cancellationToken))
+                return NotFoundWithAudit(
+                    "Decide", "TenantApprovalRequest", societyId, requestId);
+            var result = await Services.Residents.DecideAsync(
+                Actor, RequestAudit.TraceId(Request), societyId, requestId,
+                request, cancellationToken);
+            if (result == null)
+                return NotFoundWithAudit(
+                    "Decide", "TenantApprovalRequest", societyId, requestId);
+            return Request.CreateResponse(HttpStatusCode.OK, result);
+        }
+
         [HttpGet]
         [Route("flat-relationships")]
         [Authorize]
